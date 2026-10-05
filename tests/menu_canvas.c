@@ -21,7 +21,7 @@ static void check(int w, int h, enum xb_pixel_format format)
 	int n = format == XB_RGB565 ? 2 : 4;
 	size_t stride = w * n + 31, size = stride * h;
 	unsigned char *storage = malloc(size + 128), *expected = malloc(size);
-	struct xb_canvas c = { storage + 64, size, stride, w, h, format };
+	struct xb_canvas c = { storage + 64, size, stride, w, h, format, NULL };
 	assert(storage && expected);
 	memset(storage, 0xa5, size + 128);
 	assert(xb_canvas_valid(&c));
