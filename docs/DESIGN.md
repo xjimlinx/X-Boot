@@ -13,6 +13,10 @@ XeinOS 配套配置改用 `abl_shell=android`：外层保留原 boot 的完整�
 底座固定在 U-Boot `127a42c7257a6ffbbd1575ed1cbaa8f5408a44b3`。
 构建脚本只向该工作副本加入命令、菜单品牌和 incoming initrd 的 LMB 保护。
 OP8 输出禁用 fastboot 刷写、DFU、USB 大容量存储、持久环境和 EFI capsule 更新。
+菜单保留一个 Fastboot 占位项（`bootmenu_5` → `xboot fastboot`）：它不启动 fastboot，
+只打印提示，指引改用原厂 bootloader 的 fastboot（例如 `adb reboot bootloader`）。
+启用 X-Boot 自带 fastboot 需要新增 `CONFIG_USB_FUNCTION_FASTBOOT` 并处理与
+`usbacm` 的 UDC 抢占，属于后续改动。
 保留 UFS 驱动作为底座能力，但当前 X-Boot 从内存 FIT 引导，不主动扫描磁盘。
 没有实现文件系统安装器、切槽、更新器或分区操作。
 

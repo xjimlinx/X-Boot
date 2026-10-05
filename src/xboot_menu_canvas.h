@@ -18,6 +18,14 @@ enum xb_text_id {
 	XB_TX_RESULT_STATUS, XB_TX_RESULT_LINE, XB_TX_RESULT_HINT, XB_TX_COUNT
 };
 
+/* Editable text content. A NULL entry keeps the firmware default string. */
+enum xb_str_id {
+	XB_STR_BRAND_TITLE, XB_STR_BRAND_SUB, XB_STR_HEADER_LEFT, XB_STR_HEADER_RIGHT,
+	XB_STR_TRANS_TITLE, XB_STR_TRANS_SUB, XB_STR_COUNTDOWN, XB_STR_COUNTDOWN_PAUSED,
+	XB_STR_RESULT_STATUS_OK, XB_STR_RESULT_STATUS_BAD,
+	XB_STR_RESULT_HINT1, XB_STR_RESULT_HINT2, XB_STR_COUNT
+};
+
 /* "Default" sentinels keep a zero-initialized style neutral. */
 #define XB_TRACKING_DEFAULT (-10000)
 
@@ -43,6 +51,7 @@ struct xb_menu_theme {
 	int glow_h;			/* top light height in units, 0 = default */
 	unsigned int logo_a, logo_b;	/* logo gradient ends */
 	int logo_scale;			/* percent of the default logo radius */
+	int logo_dx, logo_dy;		/* logo offset in units from its anchor */
 	unsigned int card_border, card_fill, card_border_sel, card_fill_sel;
 	int card_radius;		/* card corner radius in units */
 	unsigned int accent_a, accent_b;	/* selected card accent bar */
@@ -53,6 +62,9 @@ struct xb_menu_theme {
 	unsigned int bar_a, bar_b;	/* transition progress bar */
 	unsigned int result_card, result_card_fill;
 	unsigned int status_ok, status_bad;
+
+	/* Editable label overrides; NULL keeps the default text. */
+	const char *str[XB_STR_COUNT];
 };
 
 struct xb_canvas {
@@ -69,7 +81,8 @@ struct xb_menu_layout {
 struct xb_region { int x, y, width, height; };
 /* Semantic IDs stay independent of translated labels and platform commands. */
 enum xb_menu_role { XB_ROLE_XEINOS, XB_ROLE_ARCH, XB_ROLE_VERIFY,
-	XB_ROLE_SYSTEMS, XB_ROLE_CONSOLE, XB_ROLE_EXIT, XB_ROLE_GENERIC };
+	XB_ROLE_SYSTEMS, XB_ROLE_CONSOLE, XB_ROLE_EXIT, XB_ROLE_FASTBOOT,
+	XB_ROLE_GENERIC };
 
 int xb_canvas_valid(const struct xb_canvas *c);
 struct xb_menu_layout xb_menu_layout(const struct xb_canvas *c, int count);

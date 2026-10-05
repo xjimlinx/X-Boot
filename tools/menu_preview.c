@@ -26,6 +26,13 @@ struct options {
 	char mode[16], title[96], line1[96], line2[96], out[256];
 	struct entry entries[MAXE];
 	struct xb_menu_theme theme;
+	char strings[XB_STR_COUNT][160];
+};
+
+static const char *const str_names[XB_STR_COUNT] = {
+	"brand_title", "brand_sub", "header_left", "header_right", "trans_title",
+	"trans_sub", "countdown", "countdown_paused", "result_status_ok",
+	"result_status_bad", "result_hint1", "result_hint2"
 };
 
 static const char *const text_ids[XB_TX_COUNT] = {
@@ -35,7 +42,8 @@ static const char *const text_ids[XB_TX_COUNT] = {
 };
 
 static const char *const role_names[] = {
-	"xeinos", "arch", "verify", "systems", "console", "exit", "generic"
+	"xeinos", "arch", "verify", "systems", "console", "exit", "fastboot",
+	"generic"
 };
 
 static const char *const show_names[] = {
@@ -52,6 +60,8 @@ static const struct theme_field theme_fields[] = {
 	{ "logo_a", offsetof(struct xb_menu_theme, logo_a), 0 },
 	{ "logo_b", offsetof(struct xb_menu_theme, logo_b), 0 },
 	{ "logo_scale", offsetof(struct xb_menu_theme, logo_scale), 1 },
+	{ "logo_dx", offsetof(struct xb_menu_theme, logo_dx), 1 },
+	{ "logo_dy", offsetof(struct xb_menu_theme, logo_dy), 1 },
 	{ "card_border", offsetof(struct xb_menu_theme, card_border), 0 },
 	{ "card_fill", offsetof(struct xb_menu_theme, card_fill), 0 },
 	{ "card_border_sel", offsetof(struct xb_menu_theme, card_border_sel), 0 },
@@ -87,7 +97,7 @@ static int parse_role(const char *v)
 {
 	int i;
 
-	for (i = 0; i < 7; i++)
+	for (i = 0; i < 8; i++)
 		if (!strcmp(v, role_names[i])) return i;
 	return atoi(v);
 }
@@ -159,11 +169,22 @@ static void set_text(struct xb_menu_theme *t, const char *id, const char *field,
 	else if (!strcmp(field, "rgb")) s->rgb = (unsigned int)strtoul(v, NULL, 0);
 }
 
+static void set_str(struct options *o, const char *name, const char *v)
+{
+	int idx = find_name(str_names, XB_STR_COUNT, name);
+
+	if (idx < 0) return;
+	snprintf(o->strings[idx], sizeof(o->strings[idx]), "%s", v);
+	o->theme.str[idx] = o->strings[idx];
+}
+
 static void set_option(struct options *o, const char *key, const char *v)
 {
 	const char *dot;
 
-	if (!strncmp(key, "entry.", 6)) {
+	if (!strncmp(key, "str.", 4)) {
+		set_str(o, key + 4, v);
+	} else if (!strncmp(key, "entry.", 6)) {
 		int i = atoi(key + 6);
 		dot = strchr(key + 6, '.');
 		if (dot) set_entry(o, i, dot + 1, v);
@@ -283,6 +304,8 @@ static void apply_theme(struct options *o, struct xb_canvas *c)
 		  o->theme.show_icon | o->theme.show_arrow;
 	for (i = 0; i < (int)THEME_FIELD_COUNT; i++)
 		custom |= *(unsigned int *)((char *)&o->theme + theme_fields[i].off) != 0;
+	for (i = 0; i < XB_STR_COUNT; i++)
+		custom |= o->theme.str[i] != NULL;
 	/* Keep the untouched default path exactly like the firmware. */
 	c->theme = custom || o->gap ? &o->theme : NULL;
 }

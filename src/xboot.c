@@ -580,6 +580,12 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 		puts("X-Boot: Console. Use 'run menucmd' to return to the selection page.\n");
 		return CMD_RET_SUCCESS;
 	}
+	if (argc == 2 && !strcmp(argv[1], "fastboot")) {
+		/* Menu placeholder: fastboot is not compiled into X-Boot. */
+		puts("X-Boot: Fastboot is not enabled in this build.\n");
+		puts("X-Boot: Reboot to the vendor bootloader for fastboot (adb reboot bootloader).\n");
+		return CMD_RET_SUCCESS;
+	}
 	if (argc == 2 && !strcmp(argv[1], "keys"))
 		return xb_keys_dump();
 	if (argc == 2 && !strcmp(argv[1], "usb-state")) {
@@ -631,6 +637,7 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 U_BOOT_CMD(xboot, 3, 0, do_xboot, "X-Boot Linux / Android boot manager",
 	   "discover - find FIT in the ABL-provided initrd\n"
 	   "xboot menu - selection page; result pages return without nesting\n"
+	   "xboot fastboot - placeholder; fastboot is not enabled in this build\n"
 	   "xboot keys | usb-state - read-only hardware diagnostics\n"
 	   "xboot usb-stop | usb-resume - debug USB ownership without booting\n"
 	   "xboot list | check - validate bounded boot bundle\n"

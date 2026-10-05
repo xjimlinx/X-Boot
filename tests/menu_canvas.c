@@ -41,6 +41,7 @@ static void check(int w, int h, enum xb_pixel_format format)
 	}
 	assert(xb_menu_entry_role(0, 6) == XB_ROLE_XEINOS);
 	assert(xb_menu_entry_role(5, 6) == XB_ROLE_EXIT);
+	assert(xb_menu_entry_role(5, 7) == XB_ROLE_FASTBOOT);
 	assert(xb_menu_entry_role(7, 8) == XB_ROLE_EXIT);
 	assert(xb_menu_entry_role(-1, 6) == XB_ROLE_GENERIC);
 	menu(&c, 0); memcpy(expected, c.pixels, size);

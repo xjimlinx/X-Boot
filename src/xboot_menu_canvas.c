@@ -8,6 +8,9 @@
 #define ORANGE 0xff843eU
 /* Subtitle size is a fixed one-half of the title size, rounded up. */
 #define XB_SUB_SCALE(ts) (((ts) + 1) / 2)
+/* One uniform card height for every entry (in layout units); the exit row
+ * keeps its own short height. */
+#define XB_ENTRY_H 14
 /* Token overrides: a zero colour or non-positive metric keeps the firmware
  * default, so a NULL theme is bit-for-bit identical. */
 #define COL(field, def) ((c)->theme && (c)->theme->field ? \
@@ -215,6 +218,31 @@ static void themed_center(struct xb_canvas *c, enum xb_text_id id, int y,
       rgb, tracking, bold);
 }
 
+/* Editable text: a NULL theme entry keeps the firmware default string. */
+static const char *xstr(const struct xb_canvas *c, enum xb_str_id id, const char *def)
+{
+	return (c->theme && c->theme->str[id]) ? c->theme->str[id] : def;
+}
+
+/* Substitute the two zero-padded seconds digits into a "{s}" placeholder. */
+static void format_seconds(char *dst, int n, const char *fmt, int seconds)
+{
+	int i = 0, j = 0;
+
+	if (seconds < 0) seconds = 0;
+	if (seconds > 99) seconds = 99;
+	while (fmt && fmt[i] && j < n - 1) {
+		if (fmt[i] == '{' && fmt[i + 1] == 's' && fmt[i + 2] == '}' && j < n - 3) {
+			dst[j++] = (char)('0' + seconds / 10);
+			dst[j++] = (char)('0' + seconds % 10);
+			i += 3;
+		} else {
+			dst[j++] = fmt[i++];
+		}
+	}
+	dst[j] = 0;
+}
+
 static void copy_str(char *dst, int n, const char *src)
 {
 	int i = 0;
@@ -333,6 +361,10 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 		{7,9,11,12},{11,12,7,15},{14,16,18,16} };
 	static const signed char exit[][4] = {
 		{13,4,4,4},{4,4,4,20},{4,20,13,20},{10,12,22,12},{18,8,22,12},{22,12,18,16} };
+	/* Fastboot placeholder: a lightning bolt in the same 24-unit box. */
+	static const signed char fastboot[][4] = {
+		{13,3,7,14},{7,14,12,13},{12,13,9,21},{9,21,17,11},
+		{17,11,12,12},{12,12,13,3} };
 	const signed char (*segments)[4];
 	int n, weight, x, y;
 	if (!xb_canvas_valid(c) || size < 6 || size > 1024) return;
@@ -345,6 +377,7 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 	case XB_ROLE_VERIFY: segments = verify; n = sizeof(verify) / 4; break;
 	case XB_ROLE_SYSTEMS: segments = systems; n = sizeof(systems) / 4; break;
 	case XB_ROLE_EXIT: segments = exit; n = sizeof(exit) / 4; break;
+	case XB_ROLE_FASTBOOT: segments = fastboot; n = sizeof(fastboot) / 4; break;
 	default: segments = console; n = sizeof(console) / 4; break;
 	}
 	for (int i = 0; i < n; i++)
@@ -357,6 +390,7 @@ enum xb_menu_role xb_menu_entry_role(int index, int count)
 	if (index < 0 || index >= count) return XB_ROLE_GENERIC;
 	if (index == count - 1) return XB_ROLE_EXIT;
 	if (index <= 4) return (enum xb_menu_role)index;
+	if (index == 5) return XB_ROLE_FASTBOOT;
 	return XB_ROLE_GENERIC;
 }
 
@@ -418,11 +452,11 @@ struct xb_menu_layout xb_menu_layout(const struct xb_canvas *c, int count)
 	if (l.unit < 2) l.unit = 2;
 	l.left = (c->width - 64 * l.unit) / 2;
 	l.width = 64 * l.unit;
-	l.main_h = 23 * l.unit;
+	l.main_h = XB_ENTRY_H * l.unit;
 	l.gap = 3 * l.unit;
-	l.tool_h = 10 * l.unit;
+	l.tool_h = XB_ENTRY_H * l.unit;
 	for (i = 0; i < 8; i++)
-		l.heights[i] = (i < 2 ? 23 : 10) * l.unit;
+		l.heights[i] = XB_ENTRY_H * l.unit;
 	if (count > 4) l.heights[count - 1] = 5 * l.unit;
 	if (c->theme) {
 		if (c->theme->gap > 0) l.gap = c->theme->gap * l.unit;
@@ -484,24 +518,27 @@ void xb_canvas_frame(struct xb_canvas *c, int active, int count)
 		for (i = 0; i < gh; i++)
 			rect(c, 0, i, c->width, 1, mix(gc, COL(bg, BG), i, gh));
 	}
-	if (SHOWN(show_logo))
-		logo(c, c->width / 2, l.top - 28 * u, 10 * u);
+	if (SHOWN(show_logo)) {
+		int dx = c->theme ? c->theme->logo_dx : 0;
+		int dy = c->theme ? c->theme->logo_dy : 0;
+		logo(c, c->width / 2 + dx * u, l.top - 28 * u + dy * u, 10 * u);
+	}
 	if (SHOWN(show_brand)) {
-		themed_center(c, XB_TX_BRAND_TITLE, l.top - 13 * u, "XEINOS", u / 2 + 1, TEXT, u);
-		themed_center(c, XB_TX_BRAND_SUB, l.top - 6 * u, "OCTOBER ZWEI", u / 5 + 1, ORANGE, u / 2);
+		themed_center(c, XB_TX_BRAND_TITLE, l.top - 13 * u,
+			      xstr(c, XB_STR_BRAND_TITLE, "X-BOOT"), u / 2 + 1, TEXT, u);
+		themed_center(c, XB_TX_BRAND_SUB, l.top - 6 * u,
+			      xstr(c, XB_STR_BRAND_SUB, "OCTOBER ZWEI"), u / 5 + 1, ORANGE, u / 2);
 	}
 	if (SHOWN(show_header)) {
-		themed_text(c, XB_TX_HEADER, l.left + 2 * u, l.top, "CHOOSE YOUR SYSTEM",
+		themed_text(c, XB_TX_HEADER, l.left + 2 * u, l.top,
+			    xstr(c, XB_STR_HEADER_LEFT, "CHOOSE YOUR SYSTEM"),
 			    u / 5 + 1, MUTED, u / 3 + 1);
-		themed_text(c, XB_TX_HEADER, l.left + l.width - 15 * u, l.top, "X-BOOT",
+		themed_text(c, XB_TX_HEADER, l.left + l.width - 15 * u, l.top,
+			    xstr(c, XB_STR_HEADER_RIGHT, "X-BOOT V0.1"),
 			    u / 5 + 1, MUTED, u / 3 + 1);
 	}
-	if (SHOWN(show_hint)) {
-		themed_center(c, XB_TX_HINT, c->height - 10 * u,
-			      "UP / DOWN - MOVE     ENTER OR POWER - SELECT", u / 6 + 1, MUTED, 0);
-		themed_center(c, XB_TX_HINT, c->height - 5 * u,
-			      "USB 1 ANDROID / 2 LINUX / C CONSOLE", u / 6 + 1, MUTED, u / 4);
-	}
+	/* Bottom key/USB hints were removed by request; only the exit row and the
+	 * auto-boot countdown share the footer. */
 }
 
 void xb_canvas_entry(struct xb_canvas *c, int index, const char *title,
@@ -519,6 +556,7 @@ static void default_label(enum xb_menu_role role, const char **name, const char 
 	if (role == XB_ROLE_SYSTEMS) *name = "AVAILABLE SYSTEMS";
 	if (role == XB_ROLE_CONSOLE) *name = "RESCUE CONSOLE";
 	if (role == XB_ROLE_EXIT) *name = "RETURN TO CONSOLE";
+	if (role == XB_ROLE_FASTBOOT) *name = "FASTBOOT";
 }
 
 void xb_canvas_entry_role(struct xb_canvas *c, int index, const char *title,
@@ -668,12 +706,16 @@ void xb_canvas_transition(struct xb_canvas *c, const char *title)
 	else if (title && title[0] == '2') name = "BOOTING LINUX";
 	else if (title && title[0] == '3') name = "VERIFYING BUNDLE";
 	else if (title && title[0] == '4') name = "READING SYSTEMS";
+	name = xstr(c, XB_STR_TRANS_TITLE, name);
 	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
-	if (SHOWN(show_logo))
-		logo(c, c->width / 2, c->height / 2 - 15 * u, 10 * u);
+	if (SHOWN(show_logo)) {
+		int dx = c->theme ? c->theme->logo_dx : 0;
+		int dy = c->theme ? c->theme->logo_dy : 0;
+		logo(c, c->width / 2 + dx * u, c->height / 2 - 15 * u + dy * u, 10 * u);
+	}
 	themed_center(c, XB_TX_TRANS_TITLE, c->height / 2 + 4 * u, name, u / 3 + 1, TEXT, u / 2);
-	themed_center(c, XB_TX_TRANS_SUB, c->height / 2 + 12 * u, "XEINOS - OCTOBER ZWEI",
-		      u / 6 + 1, MUTED, u / 3);
+	themed_center(c, XB_TX_TRANS_SUB, c->height / 2 + 12 * u,
+		      xstr(c, XB_STR_TRANS_SUB, "X-BOOT - OCTOBER ZWEI"), u / 6 + 1, MUTED, u / 3);
 	for (int i = 0; i < 30 * u; i++)
 		rect(c, c->width / 2 - 15 * u + i, c->height / 2 + 20 * u, 1, u / 4 + 1,
 		     mix(COL(bar_a, RED), COL(bar_b, ORANGE), i, 30 * u));
@@ -682,19 +724,20 @@ void xb_canvas_transition(struct xb_canvas *c, const char *title)
 void xb_canvas_countdown(struct xb_canvas *c, int seconds)
 {
 	struct xb_menu_layout l;
-	char caption[] = "ANDROID STARTS IN 00 S - ANY KEY TO PAUSE";
+	char caption[128];
 	int u;
 	if (!xb_canvas_valid(c)) return;
 	l = xb_menu_layout(c, 6); u = l.unit;
 	rect(c, 0, c->height - 30 * u, c->width, 5 * u, COL(bg, BG));
 	if (seconds < 0) {
 		themed_center(c, XB_TX_COUNTDOWN, c->height - 29 * u,
-			      "AUTOBOOT PAUSED - CHOOSE WHEN READY", u / 5 + 1, MUTED, u / 5);
+			      xstr(c, XB_STR_COUNTDOWN_PAUSED, "AUTOBOOT PAUSED - CHOOSE WHEN READY"),
+			      u / 5 + 1, MUTED, u / 5);
 		return;
 	}
-	if (seconds > 99) seconds = 99;
-	caption[18] = '0' + seconds / 10;
-	caption[19] = '0' + seconds % 10;
+	format_seconds(caption, sizeof(caption),
+		       xstr(c, XB_STR_COUNTDOWN, "ANDROID STARTS IN {s} S - ANY KEY TO PAUSE"),
+		       seconds);
 	themed_center(c, XB_TX_COUNTDOWN, c->height - 29 * u, caption, u / 5 + 1, ORANGE, u / 5);
 }
 
@@ -706,8 +749,11 @@ void xb_canvas_result(struct xb_canvas *c, const char *title,
 	if (!xb_canvas_valid(c)) return;
 	l = xb_menu_layout(c, 6); u = l.unit; y = c->height / 2;
 	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
-	if (SHOWN(show_logo))
-		logo(c, c->width / 2, y - 31 * u, 10 * u);
+	if (SHOWN(show_logo)) {
+		int dx = c->theme ? c->theme->logo_dx : 0;
+		int dy = c->theme ? c->theme->logo_dy : 0;
+		logo(c, c->width / 2 + dx * u, y - 31 * u + dy * u, 10 * u);
+	}
 	themed_center(c, XB_TX_RESULT_TITLE, y - 13 * u,
 		      title ? title : "BOOT INFORMATION", u / 3 + 1, TEXT, u / 3);
 	if (SHOWN(show_card)) {
@@ -717,12 +763,16 @@ void xb_canvas_result(struct xb_canvas *c, const char *title,
 		round_rect(c, l.left + 1, y - 3 * u + 1, l.width - 2, 26 * u - 2, rad,
 			   COL(result_card_fill, 0x17151aU));
 	}
-	themed_center(c, XB_TX_RESULT_STATUS, y + u, success ? "READY" : "ATTENTION NEEDED",
+	themed_center(c, XB_TX_RESULT_STATUS, y + u,
+		      success ? xstr(c, XB_STR_RESULT_STATUS_OK, "READY") :
+				xstr(c, XB_STR_RESULT_STATUS_BAD, "ATTENTION NEEDED"),
 		      u / 4 + 1, success ? COL(status_ok, ORANGE) : COL(status_bad, RED), u / 3);
 	themed_center(c, XB_TX_RESULT_LINE, y + 10 * u, line1 ? line1 : "", u / 5 + 1, TEXT, 0);
 	themed_center(c, XB_TX_RESULT_LINE, y + 16 * u, line2 ? line2 : "", u / 5 + 1, MUTED, 0);
 	themed_center(c, XB_TX_RESULT_HINT, c->height - 12 * u,
-		      "POWER / ENTER / ESC - BACK TO MENU", u / 6 + 1, ORANGE, 0);
+		      xstr(c, XB_STR_RESULT_HINT1, "POWER / ENTER / ESC - BACK TO MENU"),
+		      u / 6 + 1, ORANGE, 0);
 	themed_center(c, XB_TX_RESULT_HINT, c->height - 6 * u,
-		      "XEINOS - OCTOBER ZWEI", u / 6 + 1, MUTED, u / 4);
+		      xstr(c, XB_STR_RESULT_HINT2, "X-BOOT - OCTOBER ZWEI"),
+		      u / 6 + 1, MUTED, u / 4);
 }

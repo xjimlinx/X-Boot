@@ -11,7 +11,7 @@ same renderer. The platform adapter owns allocation, input, framebuffer
 presentation, cache synchronization and boot commands.
 
 Icons use explicit `xb_menu_role` IDs: XeinOS, Arch, verify, systems, console,
-exit and generic. `xb_canvas_icon()` draws a role within a caller-specified
+exit, fastboot and generic. `xb_canvas_icon()` draws a role within a caller-specified
 optical box; `xb_canvas_entry_role()` accepts an explicit role for reordered
 menus. The existing `xb_canvas_entry()` is a compatibility wrapper mapping the
 current menu indices to roles. No icon is inferred from a title, language,
@@ -97,7 +97,7 @@ compiles `src/xboot_menu_canvas.c` with `tools/menu_preview.c` and serves a
 local design tool with a professional three-pane layout: a top toolbar (scene
 tabs and zoom), a left layer outline, a centre canvas, and a right contextual
 inspector. The outline groups elements into collapsible regions (top, content,
-bottom, other pages) with per-group and per-element visibility toggles; each
+other pages) with per-group and per-element visibility toggles; each
 tunable colour, metric and font has a matching control, including the top-light
 colour/height, logo gradient/scale, card colours/radius, accent bar, icon puck
 and scale, label/arrow colours, progress bar and result colours. The canvas

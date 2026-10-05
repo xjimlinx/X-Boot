@@ -59,7 +59,7 @@ def state_args(state):
         "countdown=%d" % (1 if state.get("countdown") else 0),
         "seconds=%d" % int(state.get("seconds", 15)),
         "success=%d" % (1 if state.get("success", True) else 0),
-        "title=%s" % state.get("title", ""),
+        "title=%s" % (state.get("rtitle", "") if mode == "result" else state.get("title", "")),
         "line1=%s" % state.get("line1", ""),
         "line2=%s" % state.get("line2", ""),
     ]
@@ -81,6 +81,8 @@ def state_args(state):
             args.append("theme.%s=0x%s" % (key, value[1:]))
         elif value not in (None, ""):
             args.append("theme.%s=%d" % (key, int(value)))
+    for key, value in (state.get("str") or {}).items():
+        args.append("str.%s=%s" % (key, value))
     return args
 
 
@@ -210,37 +212,55 @@ const $ = id => document.getElementById(id);
 const img = $('screen');
 
 const SHOW_LABEL = { glow:'顶部光晕', logo:'徽标', brand:'品牌文字', header:'页眉',
-  hint:'底部提示', card:'卡片', label:'条目文字', subtitle:'条目副题',
+  card:'卡片', label:'条目文字', subtitle:'条目副题',
   icon:'条目图标', arrow:'进入箭头' };
 const TEXT_LABEL = { brand_title:'品牌标题', brand_sub:'品牌副题', header:'页眉',
-  hint:'底部提示', entry_name:'条目名称', entry_sub:'条目副题', exit:'退出项',
+  entry_name:'条目名称', entry_sub:'条目副题', exit:'退出项',
   countdown:'倒计时', trans_title:'过渡标题', trans_sub:'过渡副题',
   result_title:'结果标题', result_status:'状态词', result_line:'结果行',
   result_hint:'底部提示' };
 const ALL_TEXTS = Object.keys(TEXT_LABEL);
+const STRS = {
+  brand_title:{ label:'主标题', def:'X-BOOT' },
+  brand_sub:{ label:'品牌副题', def:'OCTOBER ZWEI' },
+  header_left:{ label:'页眉左', def:'CHOOSE YOUR SYSTEM' },
+  header_right:{ label:'页眉右', def:'X-BOOT V0.1' },
+  trans_title:{ label:'过渡标题', def:'BOOTING ANDROID' },
+  trans_sub:{ label:'过渡副题', def:'X-BOOT - OCTOBER ZWEI' },
+  countdown:{ label:'倒计时（{s}=秒）', def:'ANDROID STARTS IN {s} S - ANY KEY TO PAUSE' },
+  countdown_paused:{ label:'暂停提示', def:'AUTOBOOT PAUSED - CHOOSE WHEN READY' },
+  result_status_ok:{ label:'成功状态词', def:'READY' },
+  result_status_bad:{ label:'失败状态词', def:'ATTENTION NEEDED' },
+  result_hint1:{ label:'结果页脚 1', def:'POWER / ENTER / ESC - BACK TO MENU' },
+  result_hint2:{ label:'结果页脚 2', def:'X-BOOT - OCTOBER ZWEI' },
+};
 const NODES = {
   canvas:{ label:'画布', theme:['bg'] },
   top:{ label:'顶部区域', children:['glow', 'logo', 'brand'] },
   glow:{ label:'顶部光晕', show:'glow', theme:['glow', 'glow_h'] },
-  logo:{ label:'徽标', show:'logo', theme:['logo_a', 'logo_b', 'logo_scale'] },
-  brand:{ label:'品牌文字', show:'brand', texts:['brand_title', 'brand_sub'] },
+  logo:{ label:'徽标', show:'logo',
+    theme:['logo_a', 'logo_b', 'logo_scale', 'logo_dx', 'logo_dy'] },
+  brand:{ label:'品牌文字', show:'brand', texts:['brand_title', 'brand_sub'],
+    strings:['brand_title', 'brand_sub'] },
   content:{ label:'内容区', children:['header', 'entries', 'countdown'] },
-  header:{ label:'页眉', show:'header', texts:['header'] },
+  header:{ label:'页眉', show:'header', texts:['header'],
+    strings:['header_left', 'header_right'] },
   entries:{ label:'入口列表', flags:['card', 'label', 'subtitle', 'icon', 'arrow'],
     texts:['entry_name', 'entry_sub'], entries:true,
     theme:['card_border', 'card_fill', 'card_border_sel', 'card_fill_sel', 'card_radius',
       'accent_a', 'accent_b', 'puck', 'puck_sel', 'icon', 'icon_sel', 'icon_scale',
       'name', 'name_sel', 'arrow', 'arrow_sel'] },
-  countdown:{ label:'倒计时', countdown:true, texts:['countdown'] },
-  bottom:{ label:'底部区域', children:['hint'] },
-  hint:{ label:'底部提示', show:'hint', texts:['hint'] },
+  countdown:{ label:'倒计时', countdown:true, texts:['countdown'],
+    strings:['countdown', 'countdown_paused'] },
   pages:{ label:'其它页面', children:['transition', 'result'] },
-  transition:{ label:'过渡页文字', texts:['trans_title', 'trans_sub'], theme:['bar_a', 'bar_b'] },
+  transition:{ label:'过渡页文字', texts:['trans_title', 'trans_sub'],
+    strings:['trans_title', 'trans_sub'], theme:['bar_a', 'bar_b'] },
   result:{ label:'结果页文字',
     texts:['result_title', 'result_status', 'result_line', 'result_hint'],
+    strings:['result_status_ok', 'result_status_bad', 'result_hint1', 'result_hint2'],
     theme:['result_card', 'result_card_fill', 'status_ok', 'status_bad'] },
 };
-const ROOTS = ['canvas', 'top', 'content', 'bottom', 'pages'];
+const ROOTS = ['canvas', 'top', 'content', 'pages'];
 const THEME_SPEC = {
   bg:{ label:'背景颜色', kind:'color', def:'#09090d' },
   glow:{ label:'光晕颜色', kind:'color', def:'#271016' },
@@ -248,6 +268,8 @@ const THEME_SPEC = {
   logo_a:{ label:'徽标渐变起', kind:'color', def:'#f52c3e' },
   logo_b:{ label:'徽标渐变止', kind:'color', def:'#ff843e' },
   logo_scale:{ label:'徽标缩放%', kind:'metric', def:100, min:20, max:300 },
+  logo_dx:{ label:'徽标水平偏移', kind:'metric', def:0, min:-40, max:40 },
+  logo_dy:{ label:'徽标垂直偏移', kind:'metric', def:0, min:-40, max:40 },
   card_border:{ label:'卡片描边', kind:'color', def:'#30272b' },
   card_fill:{ label:'卡片底色', kind:'color', def:'#17151a' },
   card_border_sel:{ label:'选中描边', kind:'color', def:'#8e2934' },
@@ -271,13 +293,15 @@ const THEME_SPEC = {
   status_ok:{ label:'成功色', kind:'color', def:'#ff843e' },
   status_bad:{ label:'失败色', kind:'color', def:'#f52c3e' },
 };
-const ROLES = ['XeinOS 圆环', 'Arch A', '校验盾', '列表', '控制台', '退出箭头', '通用'];
+const ROLES = ['XeinOS 圆环', 'Arch A', '校验盾', '列表', '控制台',
+  '退出箭头', 'Fastboot 闪电', '通用'];
 const DEFAULT_ENTRIES = [
   { name:'ANDROID', sub:'XEINOS - OCTOBER ZWEI', role:0, h:0 },
   { name:'LINUX', sub:'ARCH LINUX ARM', role:1, h:0 },
   { name:'VERIFY BOOT BUNDLE', sub:'', role:2, h:0 },
   { name:'AVAILABLE SYSTEMS', sub:'', role:3, h:0 },
   { name:'RESCUE CONSOLE', sub:'', role:4, h:0 },
+  { name:'FASTBOOT', sub:'', role:6, h:0 },
   { name:'0 OR ESC - RETURN TO CONSOLE', sub:'', role:5, h:0 },
 ];
 
@@ -287,8 +311,9 @@ function makeState() {
   const show = {};
   for (const k in SHOW_LABEL) show[k] = 1;
   return { mode:'menu', width:540, height:1200, active:0, countdown:true, seconds:15,
-    success:true, title:'1. Android', line1:'Android: XeinOS', line2:'Linux: Arch Linux ARM',
-    gap:0, entries: DEFAULT_ENTRIES.map(e => ({ ...e })), text, show, theme:{} };
+    success:true, title:'1. Android', rtitle:'BOOT INFORMATION',
+    line1:'Android: XeinOS', line2:'Linux: Arch Linux ARM',
+    gap:0, entries: DEFAULT_ENTRIES.map(e => ({ ...e })), text, show, theme:{}, str:{} };
 }
 const state = makeState();
 const ui = { sel:{ kind:'canvas' }, zoom:1, collapsed:{} };
@@ -367,6 +392,27 @@ function themeControl(key) {
       <span class="val">${v === undefined ? '默认' : n}</span>${reset}</label>
     <input type="range" min="${sp.min}" max="${sp.max}" value="${n}" data-theme="${key}"></div>`;
 }
+function strDefault(key) {
+  if (key === 'trans_title') {
+    const m = { '1. Android':'BOOTING ANDROID', '2. Linux':'BOOTING LINUX',
+      '3. Verify':'VERIFYING BUNDLE', '4. Systems':'READING SYSTEMS',
+      '5. Console':'OPENING CONSOLE' };
+    return m[state.title] || 'OPENING CONSOLE';
+  }
+  return STRS[key].def;
+}
+function strInput(key) {
+  const v = (state.str[key] === undefined ? strDefault(key) : state.str[key]);
+  return `<div class="field"><label class="row">${STRS[key].label}
+      <button class="reset" data-str-reset="${key}" title="恢复默认">↺</button></label>
+    <input type="text" value="${esc(v)}" data-str="${key}"></div>`;
+}
+function strBlock(node) {
+  if (!node.strings || !node.strings.length) return '';
+  let h = '<div class="subhead">文字内容</div>';
+  for (const k of node.strings) h += strInput(k);
+  return h;
+}
 function fontBlock(id) {
   const t = state.text[id];
   const sizeRow = id === 'entry_sub'
@@ -419,7 +465,7 @@ function canvasInspector() {
     h += transitionSelect();
   } else {
     h += `<div class="check"><input type="checkbox" data-bind="success" ${state.success ? 'checked' : ''}> 成功状态</div>`;
-    h += `<div class="field"><label>标题</label><input type="text" data-bind="title" value="${esc(state.title)}"></div>`;
+    h += `<div class="field"><label>标题</label><input type="text" data-bind="rtitle" value="${esc(state.rtitle)}"></div>`;
     h += `<div class="field"><label>第一行</label><input type="text" data-bind="line1" value="${esc(state.line1)}"></div>`;
     h += `<div class="field"><label>第二行</label><input type="text" data-bind="line2" value="${esc(state.line2)}"></div>`;
   }
@@ -451,6 +497,14 @@ function groupInspector(id) {
     h += `<div class="field"><label class="row">条目间距 <span class="val" id="gapVal">${state.gap || '默认'}</span></label>
       <input type="range" min="0" max="20" value="${state.gap}" data-bind="gap"></div>`;
   }
+  if (id === 'result') {
+    h += `<div class="subhead">结果页文案</div>
+      <div class="check"><input type="checkbox" data-bind="success" ${state.success ? 'checked' : ''}> 成功状态</div>
+      <div class="field"><label>标题</label><input type="text" data-bind="rtitle" value="${esc(state.rtitle)}"></div>
+      <div class="field"><label>第一行</label><input type="text" data-bind="line1" value="${esc(state.line1)}"></div>
+      <div class="field"><label>第二行</label><input type="text" data-bind="line2" value="${esc(state.line2)}"></div>`;
+  }
+  h += strBlock(n);
   if (n.theme && n.theme.length) {
     h += '<div class="subhead">样式</div>';
     for (const key of n.theme) h += themeControl(key);
@@ -570,6 +624,8 @@ $('inspector').addEventListener('input', e => {
     if (val) val.textContent = th.value;
     schedule(); return;
   }
+  const st = e.target.closest('[data-str]');
+  if (st) { state.str[st.dataset.str] = st.value; schedule(); return; }
   const el = e.target.closest('[data-bind]');
   if (!el) return;
   const path = el.dataset.bind;
@@ -594,6 +650,8 @@ $('inspector').addEventListener('change', e => {
 $('inspector').addEventListener('click', e => {
   const reset = e.target.closest('[data-theme-reset]');
   if (reset) { delete state.theme[reset.dataset.themeReset]; renderInspector(); schedule(); return; }
+  const sreset = e.target.closest('[data-str-reset]');
+  if (sreset) { delete state.str[sreset.dataset.strReset]; renderInspector(); schedule(); return; }
   const size = e.target.closest('[data-size]');
   if (size) {
     const [w, h] = size.dataset.size.split(',').map(Number);

@@ -18,7 +18,7 @@ def patch_bootmenu(source):
             '#include <linux/string.h>\n#if IS_ENABLED(CONFIG_CMD_XBOOT)\n#include "xboot_menu.h"\n#endif')
     # Upstream cleanup also evaluates cmd_ret on the console/quit path.
     replace('\tint cmd_ret;\n', '\tint cmd_ret = CMD_RET_SUCCESS;\n')
-    replace('puts("*** U-Boot Boot Menu ***")', 'puts("*** X-Boot | XeinOS October Zwei ***")')
+    replace('puts("*** U-Boot Boot Menu ***")', 'puts("*** X-Boot ***")')
     replace('\tint reverse = (entry->menu->active == entry->num);',
             '\tint reverse = (entry->menu->active == entry->num);\n'
             '#if IS_ENABLED(CONFIG_CMD_XBOOT)\n'
