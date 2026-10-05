@@ -12,6 +12,12 @@
 #include <mapmem.h>
 #include <stdio_dev.h>
 #include <time.h>
+#include <dm.h>
+#include <dm/device-internal.h>
+#include <dm/uclass.h>
+#include <dm/uclass-internal.h>
+#include <dm/ofnode.h>
+#include <power/pmic.h>
 #include <asm/global_data.h>
 #include <asm/unaligned.h>
 #include <linux/sizes.h>
@@ -564,6 +570,64 @@ static int xb_menu_report(const char *action)
 	return CMD_RET_SUCCESS;
 }
 
+/*
+ * Return to the vendor bootloader's fastboot by setting the PMIC PON reboot-mode
+ * spare bits and warm-resetting, exactly like Linux "reboot bootloader" does.
+ * This is a single PMIC register write over SPMI: no partition, A/B metadata or
+ * persistent store is modified. Values come from the mainline OP8 tree
+ * (qcom,pm8998-pon, GEN2 reason shift 1; mode-bootloader = 0x2).
+ */
+#if CONFIG_IS_ENABLED(DM_PMIC)
+#define XB_PON_BASE		0x0800
+#define XB_PON_SOFT_RB_SPARE	0x8f
+#define XB_PON_REASON_SHIFT	1
+#define XB_PON_REASON_MASK	0xfe
+#define XB_PON_MODE_BOOTLOADER	0x2
+
+static int xb_fastboot_reboot(void)
+{
+	ofnode node = ofnode_path("/soc@0/spmi@c440000/pmic@0");
+	struct udevice *pmic;
+	int val, ret;
+
+	ret = uclass_find_device_by_ofnode(UCLASS_PMIC, node, &pmic);
+	if (ret) {
+		printf("X-Boot: PMIC not found (%d); fastboot not requested\n", ret);
+		return CMD_RET_FAILURE;
+	}
+	if (!device_active(pmic)) {
+		ret = device_probe(pmic);
+		if (ret) {
+			printf("X-Boot: PMIC probe failed (%d)\n", ret);
+			return CMD_RET_FAILURE;
+		}
+	}
+	val = pmic_reg_read(pmic, XB_PON_BASE + XB_PON_SOFT_RB_SPARE);
+	if (val < 0) {
+		printf("X-Boot: PON read failed (%d); no reboot\n", val);
+		return CMD_RET_FAILURE;
+	}
+	val = (val & ~XB_PON_REASON_MASK) |
+	      (XB_PON_MODE_BOOTLOADER << XB_PON_REASON_SHIFT);
+	ret = pmic_reg_write(pmic, XB_PON_BASE + XB_PON_SOFT_RB_SPARE, val);
+	if (ret) {
+		printf("X-Boot: PON write failed (%d); no reboot\n", ret);
+		return CMD_RET_FAILURE;
+	}
+	puts("X-Boot: requesting vendor fastboot (PON reboot mode); resetting\n");
+	/* Let the console flush, then warm-reset; the PMIC keeps its state. */
+	udelay(20000);
+	do_reset(NULL, 0, 0, NULL);
+	return CMD_RET_SUCCESS;	/* not reached */
+}
+#else
+static int xb_fastboot_reboot(void)
+{
+	puts("X-Boot: PMIC support unavailable; cannot request fastboot\n");
+	return CMD_RET_FAILURE;
+}
+#endif
+
 static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
 	const void *fit;
@@ -580,12 +644,8 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 		puts("X-Boot: Console. Use 'run menucmd' to return to the selection page.\n");
 		return CMD_RET_SUCCESS;
 	}
-	if (argc == 2 && !strcmp(argv[1], "fastboot")) {
-		/* Menu placeholder: fastboot is not compiled into X-Boot. */
-		puts("X-Boot: Fastboot is not enabled in this build.\n");
-		puts("X-Boot: Reboot to the vendor bootloader for fastboot (adb reboot bootloader).\n");
-		return CMD_RET_SUCCESS;
-	}
+	if (argc == 2 && !strcmp(argv[1], "fastboot"))
+		return xb_fastboot_reboot();
 	if (argc == 2 && !strcmp(argv[1], "keys"))
 		return xb_keys_dump();
 	if (argc == 2 && !strcmp(argv[1], "usb-state")) {
@@ -637,7 +697,7 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 U_BOOT_CMD(xboot, 3, 0, do_xboot, "X-Boot Linux / Android boot manager",
 	   "discover - find FIT in the ABL-provided initrd\n"
 	   "xboot menu - selection page; result pages return without nesting\n"
-	   "xboot fastboot - placeholder; fastboot is not enabled in this build\n"
+	   "xboot fastboot - set PMIC reboot mode and reset to the vendor fastboot\n"
 	   "xboot keys | usb-state - read-only hardware diagnostics\n"
 	   "xboot usb-stop | usb-resume - debug USB ownership without booting\n"
 	   "xboot list | check - validate bounded boot bundle\n"

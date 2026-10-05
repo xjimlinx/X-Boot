@@ -201,14 +201,6 @@ static void style_resolve(const struct xb_canvas *c, enum xb_text_id id,
  if (t->bold >= 0) *bold = t->bold;
 }
 
-static void themed_text(struct xb_canvas *c, enum xb_text_id id, int x, int y,
-			const char *s, int scale, unsigned int rgb, int tracking)
-{
- int bold;
- style_resolve(c, id, &scale, &rgb, &tracking, &bold);
- text(c, x, y, s, scale, rgb, tracking, bold);
-}
-
 static void themed_center(struct xb_canvas *c, enum xb_text_id id, int y,
 			  const char *s, int scale, unsigned int rgb, int tracking)
 {
@@ -530,12 +522,20 @@ void xb_canvas_frame(struct xb_canvas *c, int active, int count)
 			      xstr(c, XB_STR_BRAND_SUB, "OCTOBER ZWEI"), u / 5 + 1, ORANGE, u / 2);
 	}
 	if (SHOWN(show_header)) {
-		themed_text(c, XB_TX_HEADER, l.left + 2 * u, l.top,
-			    xstr(c, XB_STR_HEADER_LEFT, "CHOOSE YOUR SYSTEM"),
-			    u / 5 + 1, MUTED, u / 3 + 1);
-		themed_text(c, XB_TX_HEADER, l.left + l.width - 15 * u, l.top,
-			    xstr(c, XB_STR_HEADER_RIGHT, "X-BOOT V0.1"),
-			    u / 5 + 1, MUTED, u / 3 + 1);
+		/* One centred header line: the right segment is appended when set. */
+		const char *hl = xstr(c, XB_STR_HEADER_LEFT, "CHOOSE YOUR SYSTEM");
+		const char *hr = xstr(c, XB_STR_HEADER_RIGHT, "X-BOOT V0.1");
+		char hdr[200];
+		int n = 0, k;
+
+		for (k = 0; hl && hl[k] && n < (int)sizeof(hdr) - 1; k++) hdr[n++] = hl[k];
+		if (hr && hr[0]) {
+			const char *sep = "    ";
+			for (k = 0; sep[k] && n < (int)sizeof(hdr) - 1; k++) hdr[n++] = sep[k];
+			for (k = 0; hr[k] && n < (int)sizeof(hdr) - 1; k++) hdr[n++] = hr[k];
+		}
+		hdr[n] = 0;
+		themed_center(c, XB_TX_HEADER, l.top, hdr, u / 5 + 1, MUTED, u / 3 + 1);
 	}
 	/* Bottom key/USB hints were removed by request; only the exit row and the
 	 * auto-boot countdown share the footer. */
