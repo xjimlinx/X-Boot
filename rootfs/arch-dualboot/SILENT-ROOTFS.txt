@@ -1,0 +1,18 @@
+This copy is deliberately silent. System, global user, and existing local user
+units for PipeWire, WirePlumber, PulseAudio, ALSA restore/state and JACK are
+masked. Android slot-success units are masked separately and must remain so
+for this dual-boot installation. No credentials were changed.
+
+Audio can be reconsidered only after the user removes the silence requirement:
+remove the listed audio /dev/null unit masks from /etc/systemd/system,
+/etc/systemd/user and existing users' .config/systemd/user, then reload the
+system and user managers. Re-enable only the desired audio stack. The silent
+DTB's disabled sound nodes must also be changed before hardware playback.
+Mask list and exact paths are recorded in rootfs manifest.json on the host.
+Do not remove op8-mark-slot-successful masks or restore the old root grower.
+
+USB: ACM login console is ttyGS0; NCM uses 172.16.42.1/24 on usb0.
+The host may use 172.16.42.2/24 to SSH over the directly connected USB link.
+Existing root/user credentials are unchanged; their original private host
+credential files stay in the read-only MainlineLinux-OP8 project, outside git.
+Do not expose this initial-password SSH service on an untrusted network.

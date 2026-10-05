@@ -1,0 +1,108 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Only run inside the guest as PID 1. Never fall back to Android userdata.
+if [ "$$" -ne 1 ]; then echo 'X-Boot: refusing outside PID 1' >&2; exit 1; fi
+export PATH=/bin
+log() {
+    echo "X-Boot Linux: $*"
+    [ ! -d /run ] || echo "X-Boot Linux: $*" >>/run/xboot-linux-init.log
+    [ ! -c /dev/kmsg ] || echo "<6>X-Boot Linux: $*" >/dev/kmsg
+}
+fail() {
+    log "$*"
+    [ ! -c /dev/ttyGS0 ] || cat /run/xboot-linux-init.log >/dev/ttyGS0
+    while :; do sleep 30; done
+}
+mount -t devtmpfs devtmpfs /dev || fail 'Cannot mount devtmpfs'
+mount -t proc proc /proc || fail 'Cannot mount proc'
+mount -t sysfs sysfs /sys || fail 'Cannot mount sysfs'
+mount -t tmpfs -o mode=0755 tmpfs /run || fail 'Cannot mount run'
+usb_setup() {
+    # Retain the known-good Arch ACM/NCM arrangement for early logs and SSH.
+    for module in libcomposite u_serial usb_f_acm usb_f_ncm; do
+        [ ! -f "/modules/$module.ko" ] || insmod "/modules/$module.ko" || return 1
+    done
+    mkdir -p /sys/kernel/config || return 1
+    mount -t configfs configfs /sys/kernel/config || return 1
+    g=/sys/kernel/config/usb_gadget/op8arch
+    mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409" \
+        "$g/functions/acm.usb0" "$g/functions/ncm.usb0" || return 1
+    echo 0x0525 >"$g/idVendor" || return 1
+    echo 0xa4a7 >"$g/idProduct" || return 1
+    echo 0x0200 >"$g/bcdUSB" || return 1
+    echo <serial> >"$g/strings/0x409/serialnumber" || return 1
+    echo X-Boot >"$g/strings/0x409/manufacturer" || return 1
+    echo 'X-Boot Arch Linux ARM' >"$g/strings/0x409/product" || return 1
+    echo 'CDC ACM console and NCM network' >"$g/configs/c.1/strings/0x409/configuration" || return 1
+    echo 100 >"$g/configs/c.1/MaxPower" || return 1
+    ln -s "$g/functions/acm.usb0" "$g/configs/c.1/acm.usb0" || return 1
+    ln -s "$g/functions/ncm.usb0" "$g/configs/c.1/ncm.usb0" || return 1
+    tries=0
+    while [ "$tries" -lt 10 ]; do
+        for p in /sys/class/udc/*; do
+            [ -e "$p" ] || continue
+            echo "${p##*/}" >"$g/UDC" || return 1
+            log "USB ACM/NCM bound to ${p##*/}"
+            return 0
+        done
+        tries=$((tries + 1)); sleep 1
+    done
+    return 1
+}
+usb_setup || log 'USB gadget unavailable; continuing to dedicated root'
+log 'PID 1 running; selecting dedicated root by UUID and label'
+uuid=
+roots=0
+set -f
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in
+        xboot.root=PARTUUID=*) uuid=${arg#xboot.root=PARTUUID=}; roots=$((roots + 1)) ;;
+        xboot.root=*) fail 'Invalid Linux root selector' ;;
+    esac
+done
+set +f
+[ "$roots" -gt 0 ] || fail 'No valid dedicated Linux PARTUUID configured; storage stays unmounted'
+[ "$roots" -eq 1 ] || fail 'Exactly one Linux PARTUUID is required; storage stays unmounted'
+case "$uuid" in ''|*[!a-fA-F0-9-]*) fail 'No valid dedicated Linux PARTUUID configured; storage stays unmounted' ;; esac
+[ "${#uuid}" -eq 36 ] || fail 'Invalid Linux PARTUUID length'
+case "$uuid" in ????????-????-????-????-????????????) ;; *) fail 'Invalid Linux PARTUUID format' ;; esac
+rest=$uuid
+for width in 8 4 4 4 12; do
+    part=${rest%%-*}
+    case "$part" in ''|*[!a-fA-F0-9]*) fail 'Invalid Linux PARTUUID digits' ;; esac
+    [ "${#part}" -eq "$width" ] || fail 'Invalid Linux PARTUUID separators'
+    rest=${rest#*-}
+done
+rootdev=
+count=0
+while [ "$count" -lt 30 ]; do
+    matches=0
+    for dev in /dev/sd*[0-9] /dev/nvme*n*p*; do
+        [ -b "$dev" ] || continue
+        found=$(blkid -c /dev/null -s PARTUUID -o value "$dev" 2>/dev/null)
+        [ "$found" = "$uuid" ] || continue
+        label=$(blkid -c /dev/null -s LABEL -o value "$dev" 2>/dev/null)
+        [ "$label" = 'xboot-linux-root' ] || fail 'Selected partition lacks xboot-linux-root label'
+        rootdev=$dev
+        matches=$((matches + 1))
+    done
+    [ "$matches" -lt 2 ] || fail 'Ambiguous Linux root PARTUUID'
+    [ "$matches" -eq 0 ] || break
+    count=$((count + 1))
+    sleep 1
+done
+[ -n "$rootdev" ] || fail 'Dedicated Linux root not found'
+mkdir -p /newroot
+# Avoid journal replay until the installation marker has been checked.
+mount -t ext4 -o ro,noload "$rootdev" /newroot || fail 'Read-only root mount failed'
+[ "$(cat /newroot/etc/xboot-root 2>/dev/null)" = 'oneplus,instantnoodle' ] || fail 'Missing OP8 X-Boot root marker'
+[ -x /newroot/sbin/init ] || fail 'Missing Linux /sbin/init'
+busybox umount /newroot || fail 'Cannot unmount checked root'
+mount -t ext4 -o rw,noatime "$rootdev" /newroot || fail 'Root write mount failed'
+log "Mounted dedicated root $rootdev"
+cat /run/xboot-linux-init.log >>/newroot/var/log/xboot-linux-init.log
+for dir in dev proc sys run; do
+    mkdir -p "/newroot/$dir"
+    mount --move "/$dir" "/newroot/$dir" || fail "Cannot move $dir"
+done
+exec switch_root /newroot /sbin/init

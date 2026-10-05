@@ -1,0 +1,200 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <dm.h>
+#include <env.h>
+#include <malloc.h>
+#include <video.h>
+#include <linux/string.h>
+#include "xboot_menu.h"
+#include "xboot_menu_canvas.h"
+
+#if CONFIG_IS_ENABLED(VIDEO)
+static struct udevice *display;
+static struct xb_canvas canvas, front;
+static char *saved_stdout, *saved_stderr;
+static bool drawing;
+static int remaining = -2;
+static int previous = -1, selected, entry_count;
+static bool full_frame, frame_ready;
+
+/* Preserve every transport token; never change stdin or select a new device. */
+static char *without_vidconsole(const char *value)
+{
+	const char *start, *end;
+	char *out, *p;
+	size_t n;
+
+	if (!value) return NULL;
+	out = malloc(strlen(value) + 1);
+	if (!out) return NULL;
+	p = out;
+	for (start = value; *start; start = *end ? end + 1 : end) {
+		end = strchr(start, ',');
+		if (!end) end = start + strlen(start);
+		n = end - start;
+		if (n == 10 && !strncmp(start, "vidconsole", n)) continue;
+		if (!n) continue;
+		if (p != out) *p++ = ',';
+		memcpy(p, start, n); p += n;
+	}
+	*p = 0;
+	/* An empty output list would silence all diagnostics: use text fallback. */
+	if (!*out) { free(out); return NULL; }
+	return out;
+}
+
+static void sync_frame(void)
+{
+	int y;
+	size_t row = canvas.width * (canvas.format == XB_RGB565 ? 2 : 4);
+	for (y = 0; y < canvas.height; y++)
+		memcpy(front.pixels + y * front.stride, canvas.pixels + y * canvas.stride, row);
+	video_damage(display, 0, 0, front.width, front.height);
+	video_sync(display, true);
+}
+
+/* Publish completed pixels, never the intermediate clear/draw operations. */
+static void publish_region(struct xb_region r)
+{
+	int y, bpp = canvas.format == XB_RGB565 ? 2 : 4;
+	int right = r.x + r.width, bottom = r.y + r.height;
+	if (r.x < 0) r.x = 0;
+	if (r.y < 0) r.y = 0;
+	if (right > canvas.width) right = canvas.width;
+	if (bottom > canvas.height) bottom = canvas.height;
+	if (right <= r.x || bottom <= r.y) return;
+	for (y = r.y; y < bottom; y++)
+		memcpy(front.pixels + y * front.stride + r.x * bpp,
+		       canvas.pixels + y * canvas.stride + r.x * bpp, (right - r.x) * bpp);
+	video_damage(display, r.x, r.y, right - r.x, bottom - r.y);
+}
+
+void xb_menu_begin(int count)
+{
+	struct video_priv *priv;
+	char *out, *err;
+	const char *vout, *verr;
+
+	if (drawing || count < 2 || count > 8 ||
+	    env_get_yesno("xboot_graphics") == 0 ||
+	    uclass_first_device_err(UCLASS_VIDEO, &display)) return;
+	priv = dev_get_uclass_priv(display);
+	if (priv->rot || priv->fb_size <= 0 || priv->line_length <= 0) return;
+	/* Console rotation does not rotate direct FB writes. */
+	canvas = (struct xb_canvas) {
+		.pixels = priv->fb, .size = priv->fb_size, .stride = priv->line_length,
+		.width = priv->xsize, .height = priv->ysize,
+	};
+	if (priv->bpix == VIDEO_BPP16) canvas.format = XB_RGB565;
+	else if (priv->bpix == VIDEO_BPP32) {
+		switch (priv->format) {
+		case VIDEO_X8R8G8B8: canvas.format = XB_XRGB8888; break;
+		case VIDEO_X8B8G8R8: canvas.format = XB_XBGR8888; break;
+		case VIDEO_RGBA8888: canvas.format = XB_RGBA8888; break;
+		case VIDEO_X2R10G10B10: canvas.format = XB_RGB101010; break;
+		default: return;
+		}
+	} else return;
+	if (!xb_canvas_valid(&canvas)) return;
+	front = canvas;
+	canvas.size = canvas.stride * canvas.height;
+	canvas.pixels = malloc(canvas.size);
+	/* Leave the text menu and all transports intact if shadow allocation fails. */
+	if (!canvas.pixels) return;
+	vout = env_get("stdout"); verr = env_get("stderr");
+	out = without_vidconsole(vout); err = without_vidconsole(verr);
+	if (!out || !err) { free(out); free(err); free(canvas.pixels); canvas.pixels = NULL; return; }
+	saved_stdout = strdup(vout); saved_stderr = strdup(verr);
+	if (!saved_stdout || !saved_stderr) {
+		free(saved_stdout); free(saved_stderr); free(out); free(err);
+		saved_stdout = NULL; saved_stderr = NULL;
+		free(canvas.pixels); canvas.pixels = NULL; return;
+	}
+	if (env_set("stdout", out) || env_set("stderr", err)) {
+		env_set("stdout", saved_stdout); env_set("stderr", saved_stderr);
+		free(saved_stdout); free(saved_stderr);
+		saved_stdout = NULL; saved_stderr = NULL;
+		free(canvas.pixels); canvas.pixels = NULL;
+	} else {
+		drawing = true; remaining = -2; previous = -1;
+		entry_count = count; frame_ready = false;
+	}
+	free(out); free(err);
+}
+
+void xb_menu_frame(int active, int count)
+{
+	if (drawing) {
+		selected = active;
+		full_frame = !frame_ready || entry_count != count;
+		entry_count = count;
+		if (full_frame) {
+			xb_canvas_frame(&canvas, active, count);
+			if (remaining != -2) xb_canvas_countdown(&canvas, remaining);
+		}
+	}
+}
+
+void xb_menu_entry(int index, const char *title, int active, int count)
+{
+	if (!drawing) return;
+	if (full_frame || (previous != selected && (index == previous || index == selected)))
+		xb_canvas_entry(&canvas, index, title, active, count);
+	if (index == count - 1) {
+		if (full_frame) sync_frame();
+		else if (previous != selected) {
+			publish_region(xb_canvas_entry_region(&canvas, previous, count));
+			publish_region(xb_canvas_entry_region(&canvas, selected, count));
+			video_sync(display, true);
+		}
+		previous = selected; frame_ready = true;
+	}
+}
+
+void xb_menu_result_end(void)
+{
+	if (!drawing) return;
+	env_set("stdout", saved_stdout); env_set("stderr", saved_stderr);
+	free(saved_stdout); free(saved_stderr);
+	saved_stdout = NULL; saved_stderr = NULL;
+	free(canvas.pixels); canvas.pixels = NULL;
+	drawing = false; frame_ready = false;
+}
+
+void xb_menu_end(const char *title)
+{
+	if (!drawing) return;
+	/* Run after bootmenu's terminal cleanup; compose transition offscreen. */
+	xb_canvas_transition(&canvas, title);
+	sync_frame();
+	xb_menu_result_end();
+}
+
+void xb_menu_countdown(int seconds)
+{
+	if (remaining == seconds) return;
+	remaining = seconds;
+	if (!drawing || !frame_ready) return;
+	xb_canvas_countdown(&canvas, seconds);
+	publish_region(xb_canvas_countdown_region(&canvas));
+	video_sync(display, true);
+}
+
+int xb_menu_result(const char *title, const char *line1, const char *line2, int success)
+{
+	if (!drawing) xb_menu_begin(6);
+	if (!drawing) return 0;
+	xb_canvas_result(&canvas, title, line1, line2, success);
+	sync_frame(); frame_ready = false;
+	return 1;
+}
+#else
+void xb_menu_begin(int count) { (void)count; }
+void xb_menu_frame(int active, int count) { (void)active; (void)count; }
+void xb_menu_entry(int index, const char *title, int active, int count)
+{ (void)index; (void)title; (void)active; (void)count; }
+void xb_menu_end(const char *title) { (void)title; }
+void xb_menu_countdown(int seconds) { (void)seconds; }
+int xb_menu_result(const char *title, const char *line1, const char *line2, int success)
+{ (void)title; (void)line1; (void)line2; (void)success; return 0; }
+void xb_menu_result_end(void) { }
+#endif

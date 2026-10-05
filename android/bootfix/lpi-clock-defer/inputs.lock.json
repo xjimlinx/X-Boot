@@ -1,0 +1,117 @@
+{
+  "source_head": "d5040872497a4d33a1e2a24cd613213087bdbeb4",
+  "source_files": {
+    "techpack/audio/soc/pinctrl-lpi.c": {
+      "baseline_sha256": "220246dad2bfde676938951df6dbbfa4788cd4e0ada60deaf32b57e74b9a0041",
+      "candidate_sha256": "44dbf68487112e13faa74bd1c2266101fd27d15a0304b10c46f39b4bab913eca"
+    },
+    "drivers/pci/controller/pci-msm-msi.c": {
+      "inherited_sha256": "f6bfc5518cbd54a3d673c5b901bf5cead4d810f80fe1868deaaf365f687d50fc",
+      "head_sha256": "6fa5357f3fd57e804156414df56c31262e68e8b1223c7fa8d82e33e088ce4457"
+    }
+  },
+  "assets_sha256": {
+    "lpi-clock-defer.patch": "a79361dcbc6d097e0a20fb4f9fdf6186929ee6e0f527f46b0e966e62149751f0",
+    "kernel.config": "ed0973dba1a62593125a4cd48c00a001929ef3c18a37aad9af28e8a937ec642e",
+    "inherited-msi.patch": "488ad425e51b37b0ba776aac8895dbd8f1bb5f2688f4b3d6425e477d0b7359fd"
+  },
+  "toolchain_name": "clang-r596125",
+  "toolchain_version": "Android (15071444, +pgo, +bolt, +lto, +mlgo, based on r596125) clang version 22.0.2 (https://android.googlesource.com/toolchain/llvm-project de03d430485c884861198b25459851f429cbdbad)",
+  "toolchain_executables_sha256": {
+    "clang": "b50deb7c48633d03c02b15b6508d79768027e80422265d7a4a7f2f13d2f01d97",
+    "ld.lld": "36eb18dc6acdd4eca1f63e9ac73708cfef84cdd1c1db47b3ca686a5d1fcdcd81",
+    "llvm-ar": "dd1f02d8cc96d3c15cad47bb3c43033c702d7058c35cea168e317d1659d60713",
+    "llvm-nm": "f6a320e52485d46f2043a08807ef15fa5c07c8a43753ced93880cb3983e6807c",
+    "llvm-objcopy": "6e4db490930a65bf95b677527f15aaec1eb89f3ff826b86ca5ab42c4af43bc4d",
+    "llvm-strip": "6e4db490930a65bf95b677527f15aaec1eb89f3ff826b86ca5ab42c4af43bc4d",
+    "clang-real": "28774967e08984bbe8a54a07a4b40af0160881a2f777fa780fe3afa33c0775c8"
+  },
+  "make_relative": "prebuilts/build-tools/linux-x86/bin/make",
+  "make_sha256": "733af3acec51d64b87fae273e221855d4fd93e33573f937fc5b18f2f582ea7d9",
+  "optional_seed": {
+    "relative": "out/op8-kernel-no-cfi",
+    "Image_sha256": "b940c61b0b29ee6e8ae6e83439fc6d89a537c7dcfd619d40fd0bba18554c4353",
+    "build_id": "e64dd5b347d91726aaead69b893890e4a244ffc3",
+    "is_original_running_binary": false
+  },
+  "original_running_kernel": {
+    "Image_sha256": "1210cdc01a69d2e94b6d9c78fd8b01262c943626700c51c5dac5143446b6994c",
+    "build_id": "0094fe96a664b469e7d87eeb67491c2bfe77f79a"
+  },
+  "fixed_environment": {
+    "KBUILD_BUILD_VERSION": "2",
+    "KBUILD_BUILD_USER": "xboot",
+    "KBUILD_BUILD_HOST": "xboot-host",
+    "KBUILD_BUILD_TIMESTAMP": "Thu Oct 1 12:22:09 CST 2026",
+    "CCACHE_DISABLE": "1"
+  },
+  "scm_suffix": "-gd5040872497a",
+  "make_flags": [
+    "ARCH=arm64",
+    "LLVM=1",
+    "LLVM_IAS=1",
+    "CLANG_TRIPLE=aarch64-linux-gnu-",
+    "CROSS_COMPILE=aarch64-linux-gnu-",
+    "CROSS_COMPILE_COMPAT=arm-linux-gnueabi-"
+  ],
+  "verified_outputs": {
+    "baseline": {
+      "build_id": "9b2bdcc5b33c3687963bd70ca2b6605088556586",
+      "Image_sha256": "a062e1d8947c417f626fb659a191ed8971bc82ef68d0065ee4a971eaac053352",
+      "Image_gz_sha256": "a867702fcca4b928fe1dd4cdf4e4429df19eb405e88dd834f408f349bbe80ec4",
+      "config_sha256": "ed0973dba1a62593125a4cd48c00a001929ef3c18a37aad9af28e8a937ec642e",
+      "lpi_sha256": "220246dad2bfde676938951df6dbbfa4788cd4e0ada60deaf32b57e74b9a0041",
+      "inherited_msi_sha256": "f6bfc5518cbd54a3d673c5b901bf5cead4d810f80fe1868deaaf365f687d50fc",
+      "kernel_release": "4.19.325-cip135-st19-perf-gd5040872497a",
+      "build_result": {
+        "exit_code": 0,
+        "elapsed_seconds": 67.61,
+        "child_maxrss_kib": 6118348
+      },
+      "differs_from_original_running_kernel": true
+    },
+    "candidate": {
+      "build_id": "9ab44be7bc8cd3dc2afad8ee6b9a1740a8126d84",
+      "Image_sha256": "016fc4e85e80ac826d9c23883660c519b45fa14c2b3e8a2fdd478c12c98747b0",
+      "Image_gz_sha256": "80f183b19f703cc1c18a55c454f22f4ea2bf0bb3243d98ae631bea8be7651dd4",
+      "config_sha256": "ed0973dba1a62593125a4cd48c00a001929ef3c18a37aad9af28e8a937ec642e",
+      "lpi_sha256": "44dbf68487112e13faa74bd1c2266101fd27d15a0304b10c46f39b4bab913eca",
+      "inherited_msi_sha256": "f6bfc5518cbd54a3d673c5b901bf5cead4d810f80fe1868deaaf365f687d50fc",
+      "kernel_release": "4.19.325-cip135-st19-perf-gd5040872497a",
+      "build_result": {
+        "exit_code": 0,
+        "elapsed_seconds": 57.55,
+        "child_maxrss_kib": 6152108
+      },
+      "only_source_difference_from_rebuilt_baseline": [
+        "techpack/audio/soc/pinctrl-lpi.c"
+      ],
+      "actual_source_patch_sha256": "a79361dcbc6d097e0a20fb4f9fdf6186929ee6e0f527f46b0e966e62149751f0",
+      "config_and_build_metadata_byte_identical_to_baseline": true,
+      "runtime_hardware_verification": false
+    }
+  },
+  "hardware_results": {
+    "baseline": {
+      "boot_completed_seconds": 51.527,
+      "sound_card": false
+    },
+    "candidate_temporary_boots_seconds": [
+      16.152,
+      15.598
+    ],
+    "candidate_persistent_boot_seconds": 16.233,
+    "candidate_sound_card": "kona-mtp-snd-card",
+    "candidate_native_hal_modules": [
+      "audio.primary.kona.so",
+      "sound_trigger.primary.kona.so"
+    ],
+    "candidate_lpi_missing_clock_warnings": false,
+    "candidate_fatal_anr_wms_timeout": false,
+    "evidence_paths": [
+      "artifacts/device-trial-20261004/android-lpi-candidate-complete-163254",
+      "artifacts/device-trial-20261004/android-lpi-candidate-audio/verification.json"
+    ],
+    "evidence_reported_by_root": true
+  }
+}

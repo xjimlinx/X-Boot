@@ -1,0 +1,65 @@
+--- a/techpack/audio/soc/pinctrl-lpi.c
++++ b/techpack/audio/soc/pinctrl-lpi.c
+@@ -695,6 +695,34 @@
+ 
+ 	state->dev = &pdev->dev;
+ 
++	/* Resolve dependencies before publishing GPIO/pinctrl or notifiers. */
++	/* Register LPASS core hw vote */
++	lpass_core_hw_vote = devm_clk_get(&pdev->dev, "lpass_core_hw_vote");
++	if (IS_ERR(lpass_core_hw_vote)) {
++		ret = PTR_ERR(lpass_core_hw_vote);
++		if (ret == -EPROBE_DEFER)
++			return ret;
++		dev_dbg(&pdev->dev, "%s: clk get %s failed %d\n",
++			__func__, "lpass_core_hw_vote", ret);
++		lpass_core_hw_vote = NULL;
++		ret = 0;
++	}
++	state->lpass_core_hw_vote = lpass_core_hw_vote;
++
++	/* Register LPASS audio hw vote */
++	lpass_audio_hw_vote = devm_clk_get(&pdev->dev, "lpass_audio_hw_vote");
++	if (IS_ERR(lpass_audio_hw_vote)) {
++		ret = PTR_ERR(lpass_audio_hw_vote);
++		if (ret == -EPROBE_DEFER)
++			return ret;
++		dev_dbg(&pdev->dev, "%s: clk get %s failed %d\n",
++			__func__, "lpass_audio_hw_vote", ret);
++		lpass_audio_hw_vote = NULL;
++		ret = 0;
++	}
++	state->lpass_audio_hw_vote = lpass_audio_hw_vote;
++
++
+ 	slew_reg = 0;
+ 	ret = of_property_read_u32(dev->of_node, "qcom,slew-reg", &slew_reg);
+ 	if (!ret) {
+@@ -806,27 +834,6 @@
+ 		goto err_snd_evt;
+ 	}
+ 
+-	/* Register LPASS core hw vote */
+-	lpass_core_hw_vote = devm_clk_get(&pdev->dev, "lpass_core_hw_vote");
+-	if (IS_ERR(lpass_core_hw_vote)) {
+-		ret = PTR_ERR(lpass_core_hw_vote);
+-		dev_dbg(&pdev->dev, "%s: clk get %s failed %d\n",
+-			__func__, "lpass_core_hw_vote", ret);
+-		lpass_core_hw_vote = NULL;
+-		ret = 0;
+-	}
+-	state->lpass_core_hw_vote = lpass_core_hw_vote;
+-
+-	/* Register LPASS audio hw vote */
+-	lpass_audio_hw_vote = devm_clk_get(&pdev->dev, "lpass_audio_hw_vote");
+-	if (IS_ERR(lpass_audio_hw_vote)) {
+-		ret = PTR_ERR(lpass_audio_hw_vote);
+-		dev_dbg(&pdev->dev, "%s: clk get %s failed %d\n",
+-			__func__, "lpass_audio_hw_vote", ret);
+-		lpass_audio_hw_vote = NULL;
+-		ret = 0;
+-	}
+-	state->lpass_audio_hw_vote = lpass_audio_hw_vote;
+ 
+ 	state->core_hw_vote_status = false;
+ 	pm_runtime_set_autosuspend_delay(&pdev->dev, LPI_AUTO_SUSPEND_DELAY);

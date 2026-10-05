@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="udc", TAG+="systemd", ENV{SYSTEMD_WANTS}+="xboot-usb-debug.service"

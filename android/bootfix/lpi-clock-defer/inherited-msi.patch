@@ -1,0 +1,35 @@
+diff --git a/drivers/pci/controller/pci-msm-msi.c b/drivers/pci/controller/pci-msm-msi.c
+index e76ba13d0777..c23001284f6b 100644
+--- a/drivers/pci/controller/pci-msm-msi.c
++++ b/drivers/pci/controller/pci-msm-msi.c
+@@ -260,7 +260,7 @@ static void msm_msi_irq_domain_free(struct irq_domain *domain,
+ 	struct irq_data *data = irq_domain_get_irq_data(domain, virq);
+ 	struct msm_msi_client *client;
+ 	struct msm_msi *msi;
+-	int i;
++	int i, j;
+ 
+ 	if (!data)
+ 		return;
+@@ -269,11 +269,20 @@ static void msm_msi_irq_domain_free(struct irq_domain *domain,
+ 	msi = client->msi;
+ 
+ 	mutex_lock(&msi->mutex);
+-	for (i = 0; i < nr_irqs; i++)
++	/* virq may belong to any slot, not just the first nr_irqs slots. */
++	for (i = 0; i < msi->nr_irqs; i++)
+ 		if (msi->irqs[i].virq == virq)
+ 			break;
+ 
++	if (i == msi->nr_irqs || nr_irqs > msi->nr_irqs - i) {
++		dev_err(msi->dev, "MSI: invalid IRQ range during free\n");
++		mutex_unlock(&msi->mutex);
++		return;
++	}
++
+ 	bitmap_clear(msi->bitmap, i, nr_irqs);
++	for (j = 0; j < nr_irqs; j++)
++		msi->irqs[i + j].virq = 0;
+ 	client->nr_irqs -= nr_irqs;
+ 
+ 	if (!client->nr_irqs) {

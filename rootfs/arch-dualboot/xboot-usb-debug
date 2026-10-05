@@ -1,0 +1,39 @@
+#!/bin/sh
+# Preserve an initramfs ACM/NCM gadget; create our own only if no gadget owns UDC.
+set -eu
+[ "$(cat /etc/xboot-root)" = 'oneplus,instantnoodle' ]
+for module in libcomposite usb_f_acm usb_f_ncm; do modprobe "$module" 2>/dev/null || :; done
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+base=/sys/kernel/config/usb_gadget
+for active in "$base"/*; do
+    [ -f "$active/UDC" ] || continue
+    [ -n "$(cat "$active/UDC")" ] || continue
+    acm=0; ncm=0
+    for f in "$active"/configs/*/*; do
+        [ -L "$f" ] || continue
+        case "$(readlink "$f")" in *acm.*) acm=1;; *ncm.*) ncm=1;; esac
+    done
+    [ "$acm" -eq 1 ] && [ "$ncm" -eq 1 ] && exit 0
+    echo 'Another active USB gadget is preserved; refusing to replace it.' >&2
+    exit 1
+done
+udc=
+for p in /sys/class/udc/*; do [ ! -e "$p" ] || { udc=${p##*/}; break; }; done
+[ -n "$udc" ] || { echo 'No UDC yet; retry on UDC appearance.' >&2; exit 1; }
+g=$base/xbootarch
+mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409" \
+    "$g/functions/acm.usb0" "$g/functions/ncm.usb0"
+echo 0x0525 >"$g/idVendor"
+echo 0xa4a7 >"$g/idProduct"
+echo 0x0200 >"$g/bcdUSB"
+echo xboot-op8 >"$g/strings/0x409/serialnumber"
+echo X-Boot >"$g/strings/0x409/manufacturer"
+echo 'Arch Linux USB console and NCM' >"$g/strings/0x409/product"
+echo 'CDC ACM console and NCM network' >"$g/configs/c.1/strings/0x409/configuration"
+echo 100 >"$g/configs/c.1/MaxPower"
+# Stable, locally administered MACs; these identify the debug link only.
+echo 02:00:00:00:42:01 >"$g/functions/ncm.usb0/dev_addr"
+echo 02:00:00:00:42:02 >"$g/functions/ncm.usb0/host_addr"
+[ -L "$g/configs/c.1/acm.usb0" ] || ln -s "$g/functions/acm.usb0" "$g/configs/c.1/acm.usb0"
+[ -L "$g/configs/c.1/ncm.usb0" ] || ln -s "$g/functions/ncm.usb0" "$g/configs/c.1/ncm.usb0"
+echo "$udc" >"$g/UDC"

@@ -1,0 +1,99 @@
+--- a/frameworks/base/services/tests/servicestests/src/com/android/server/theming/ThemeInitializationObserverTest.java
++++ b/frameworks/base/services/tests/servicestests/src/com/android/server/theming/ThemeInitializationObserverTest.java
+@@ -25,10 +25,12 @@
+ import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.spy;
+ import static org.mockito.Mockito.verify;
++import static org.junit.Assert.assertTrue;
+ 
+ import android.app.ActivityManagerInternal;
+ import android.app.KeyguardManager;
+ import android.app.WallpaperColors;
++import android.app.WallpaperManager;
+ import android.content.BroadcastReceiver;
+ import android.content.Context;
+ import android.content.Intent;
+@@ -41,6 +43,8 @@
+ import androidx.test.runner.AndroidJUnit4;
+ 
+ import com.android.server.LocalServices;
++import com.android.internal.os.BackgroundThread;
++import com.android.server.SystemService;
+ import com.android.server.pm.UserManagerInternal;
+ import com.android.server.wallpaper.WallpaperManagerInternal;
+ 
+@@ -261,4 +265,74 @@
+         verify(mMockWallpaperManager).removeOnColorsChangedListener(any());
+         verify(mContext, atLeastOnce()).unregisterReceiver(any());
+     }
++
++    private void drainBackgroundThread() {
++        assertTrue(BackgroundThread.getHandler().runWithScissors(() -> {}, 5000));
++    }
++
++    @Test
++    public void testCachedColors_initializeWithoutChangeEvent() {
++        doReturn(true).when(mMockWallpaperManager).isWallpaperManagerAvailable();
++        doReturn(new WallpaperColors(Color.valueOf(Color.RED), null, null))
++                .when(mMockWallpaperManager).getWallpaperColors(WallpaperManager.FLAG_SYSTEM,
++                        USER_ID);
++        mEvents.registerListeners();
++        drainBackgroundThread();
++        verify(mMockImpl).initializeThemingSystem();
++    }
++
++    @Test
++    public void testColorsLoadedAfterRegistration_recheckedAtWallpaperStartup() {
++        doReturn(true).when(mMockWallpaperManager).isWallpaperManagerAvailable();
++        mEvents.registerListeners();
++        drainBackgroundThread();
++        verify(mMockImpl, never()).initializeThemingSystem();
++        doReturn(new WallpaperColors(Color.valueOf(Color.BLUE), null, null))
++                .when(mMockWallpaperManager).getWallpaperColors(WallpaperManager.FLAG_SYSTEM,
++                        USER_ID);
++        mEvents.onBootPhase(SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
++        drainBackgroundThread();
++        verify(mMockImpl).initializeThemingSystem();
++    }
++
++    @Test
++    public void testMissingColors_initializeWithNormalFallbackBeforeBootCompleted() {
++        doReturn(true).when(mMockWallpaperManager).isWallpaperManagerAvailable();
++        mEvents.registerListeners();
++        drainBackgroundThread();
++        verify(mMockImpl, never()).initializeThemingSystem();
++        mEvents.onBootPhase(SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
++        drainBackgroundThread();
++        verify(mMockImpl).initializeThemingSystem();
++        verify(mMockImpl).onThemingSystemReady();
++    }
++
++    @Test
++    public void testCachedAndFutureEventsAndBootPhases_initializeOnlyOnce() {
++        doReturn(true).when(mMockWallpaperManager).isWallpaperManagerAvailable();
++        WallpaperColors colors = new WallpaperColors(Color.valueOf(Color.RED), null, null);
++        doReturn(colors).when(mMockWallpaperManager).getWallpaperColors(
++                WallpaperManager.FLAG_SYSTEM, USER_ID);
++        mEvents.registerListeners();
++        drainBackgroundThread();
++        mWallpaperListener.onColorsChanged(colors, 0, android.view.Display.DEFAULT_DISPLAY,
++                USER_ID, true);
++        mEvents.onBootPhase(SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
++        mEvents.onBootPhase(SystemService.PHASE_BOOT_COMPLETED);
++        drainBackgroundThread();
++        verify(mMockImpl).initializeThemingSystem();
++    }
++
++    @Test
++    public void testFallbackStillWaitsForOverlayConfirmation() {
++        doReturn(true).when(mMockWallpaperManager).isWallpaperManagerAvailable();
++        doReturn(true).when(mMockImpl).initializeThemingSystem();
++        doReturn(false).when(mMockImpl).checkAndSignalReady(USER_ID);
++        mEvents.registerListeners();
++        mEvents.onBootPhase(SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
++        drainBackgroundThread();
++        verify(mMockImpl).initializeThemingSystem();
++        verify(mMockWallpaperManager, never()).removeOnColorsChangedListener(any());
++        verify(mMockImpl, never()).onThemingSystemReady();
++    }
+ }

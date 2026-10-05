@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Build pinned U-Boot with the X-Boot command. Host operations only."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+from usb_console import patch_usb_acm, patch_dwc3_qscratch
+from menu_patch import patch_bootmenu, patch_menu_loop
+from keys_patch import patch_pmic_keys, patch_spmi_single_byte
+from phy_patch import patch_snps_resources
+from rpmh_patch import patch_pm8150_usb_supplies, patch_rpmh_clock_stub, patch_rpmh_sync, patch_rpmh_rsc
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK = json.loads((ROOT / "upstream.lock.json").read_text())["u-boot"]
+
+
+def run(*args, **kwargs):
+    return subprocess.run(list(map(str, args)), check=True, **kwargs)
+
+
+def patch_pmic_gpio(original):
+    changes = [
+        ("#define REG_STATUS             0x08", "#define REG_STATUS             0x10"),
+        ("\t_qcom_gpio_set_direction(dev, offset, input, value);",
+         "\tret = _qcom_gpio_set_direction(dev, offset, input, value);\n\tif (ret < 0)\n\t\treturn ret;"),
+        ("\t/* Set the right pull (no pull) */\n\tret = pmic_reg_write(plat->pmic, gpio_base + REG_DIG_PULL_CTL,\n\t\t\t     REG_DIG_PULL_NO_PU);\n\tif (ret < 0)\n\t\treturn ret;",
+         "\t/* Keep firmware input bias: OP8 volume keys depend on the pull-up. */\n\tif (!input) {\n\t\tret = pmic_reg_write(plat->pmic, gpio_base + REG_DIG_PULL_CTL,\n\t\t\t\t     REG_DIG_PULL_NO_PU);\n\t\tif (ret < 0)\n\t\t\treturn ret;\n\t}"),
+    ]
+    for before, after in changes:
+        if original.count(before) != 1:
+            raise ValueError("pinned PMIC GPIO patch anchor changed")
+        original = original.replace(before, after)
+    return original
+
+
+def prepare():
+    src = ROOT / "external/u-boot"
+    if not src.exists():
+        run("git", "clone", "--depth", "1", "--branch", LOCK["tag"], LOCK["url"], src)
+    actual = subprocess.check_output(["git", "-C", str(src), "rev-parse", "HEAD"], text=True).strip()
+    if actual != LOCK["commit"]:
+        raise ValueError(f"U-Boot commit mismatch: {actual}")
+    generated = {"cmd/xboot.c", "cmd/xboot_bounds.h", "cmd/xboot_ddr.h", "board/qualcomm/xboot.env",
+                 "cmd/Makefile", "cmd/Kconfig", "lib/lmb.c", "cmd/bootmenu.c",
+                 "arch/arm/mach-snapdragon/board.c", "arch/arm/mach-snapdragon/xboot_runtime.h",
+                 "drivers/gpio/qcom_pmic_gpio.c", "drivers/spmi/spmi-msm.c", "arch/arm/mach-snapdragon/xboot_ddr.h",
+                 "drivers/usb/gadget/f_acm.c", "common/menu.c",
+                 "cmd/xboot_menu.c", "cmd/xboot_menu.h", "cmd/xboot_menu_canvas.c",
+                 "cmd/xboot_menu_canvas.h", "cmd/xboot_menu_font.h", "cmd/xboot_keys.c", "cmd/xboot_keys.h",
+                 "cmd/xboot_usb_state.h", "drivers/usb/dwc3/dwc3-generic.c",
+                 "drivers/phy/qcom/phy-qcom-snps-femto-v2.c",
+                 "drivers/clk/clk-stub.c", "drivers/clk/Makefile", "drivers/clk/xboot-rpmh-cxo.c",
+                 "drivers/power/regulator/qcom-rpmh-regulator.c", "drivers/soc/qcom/rpmh.c",
+                 "drivers/soc/qcom/rpmh-rsc.c"}
+    status = subprocess.check_output(["git", "-C", str(src), "status", "--porcelain=v1",
+                                      "-z", "--untracked-files=all"]).decode().split("\0")
+    unexpected = [record for record in status if record and record[3:] not in generated]
+    if unexpected:
+        raise ValueError(f"unmanaged changes in pinned U-Boot checkout: {unexpected}")
+    for dest, origin in (("cmd/xboot.c", "src/xboot.c"),
+                         ("cmd/xboot_keys.c", "src/xboot_keys.c"),
+                         ("cmd/xboot_keys.h", "src/xboot_keys.h"),
+                         ("cmd/xboot_usb_state.h", "src/xboot_usb_state.h"),
+                         ("cmd/xboot_bounds.h", "src/xboot_bounds.h"),
+                         ("cmd/xboot_ddr.h", "src/xboot_ddr.h"),
+                         ("cmd/xboot_menu.c", "src/xboot_menu.c"),
+                         ("cmd/xboot_menu.h", "src/xboot_menu.h"),
+                         ("cmd/xboot_menu_canvas.c", "src/xboot_menu_canvas.c"),
+                         ("cmd/xboot_menu_canvas.h", "src/xboot_menu_canvas.h"),
+                         ("cmd/xboot_menu_font.h", "src/xboot_menu_font.h"),
+                         ("arch/arm/mach-snapdragon/xboot_ddr.h", "src/xboot_ddr.h"),
+                         ("board/qualcomm/xboot.env", "src/xboot.env")):
+        shutil.copyfile(ROOT / origin, src / dest)
+    for dest, addition in (("cmd/Makefile", "\nobj-$(CONFIG_CMD_XBOOT) += xboot.o xboot_menu.o xboot_menu_canvas.o xboot_keys.o\n"),
+                           ("cmd/Kconfig", "\n" + (ROOT / "src/Kconfig").read_text())):
+        # Always derive changes from the pinned source, making this idempotent.
+        original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+        (src / dest).write_text(original + addition)
+    # Reserve the ABL-carried FIT before board_late_init's LMB allocations.
+    # No static addresses and no assumption that ABL emits /memreserve/ entries.
+    dest = "lib/lmb.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    anchor = "\t\tboot_fdt_add_mem_rsv_regions(fdt_blob);\n"
+    if original.count(anchor) != 1:
+        raise ValueError("pinned LMB patch anchor changed")
+    addition = '''
+	if (IS_ENABLED(CONFIG_CMD_XBOOT) && fdt_blob) {
+		int chosen = fdt_path_offset(fdt_blob, "/chosen"), len;
+		const fdt32_t *p;
+		u64 start = 0, end = 0;
+
+		p = fdt_getprop(fdt_blob, chosen, "linux,initrd-start", &len);
+		if (p && (len == 4 || len == 8))
+			start = len == 8 ? ((u64)fdt32_to_cpu(p[0]) << 32) | fdt32_to_cpu(p[1]) : fdt32_to_cpu(p[0]);
+		p = fdt_getprop(fdt_blob, chosen, "linux,initrd-end", &len);
+		if (p && (len == 4 || len == 8))
+			end = len == 8 ? ((u64)fdt32_to_cpu(p[0]) << 32) | fdt32_to_cpu(p[1]) : fdt32_to_cpu(p[0]);
+		if (start && end > start && end - start <= 96 * 1024 * 1024)
+			lmb_reserve(start, end - start, LMB_NOOVERWRITE);
+	}
+'''
+    (src / dest).write_text(original.replace(anchor, anchor + addition))
+    dest = "cmd/bootmenu.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_bootmenu(original))
+    dest = "common/menu.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_menu_loop(original))
+    # Keep the original Android DTB table for ABL, using our appended control
+    # tree internally. Import only runtime metadata, never downstream drivers.
+    dest = "arch/arm/mach-snapdragon/board.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    anchor = '\t/* Prefer memory information from internal DT if it\'s present */\n'
+    if original.count(anchor) != 1:
+        raise ValueError("pinned runtime FDT patch anchor changed")
+    original = original.replace('#include "qcom-priv.h"',
+                                '#include "qcom-priv.h"\n#include "xboot_runtime.h"')
+    addition = '''\tif (IS_ENABLED(CONFIG_CMD_XBOOT) && internal_valid && external_valid &&
+\t    !fdt_node_check_compatible(internal_fdt, 0, "oneplus,instantnoodle")) {
+\t\tret = xb_runtime_merge(internal_fdt, external_fdt);
+\t\tif (ret)
+\t\t\tpanic("X-Boot runtime FDT import failed: %d\\n", ret);
+\t}
+
+'''
+    (src / dest).write_text(original.replace(anchor, addition + anchor))
+    shutil.copyfile(ROOT / "src/xboot_runtime.h", src / "arch/arm/mach-snapdragon/xboot_runtime.h")
+    dest = "drivers/gpio/qcom_pmic_gpio.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_pmic_keys(patch_pmic_gpio(original)))
+    dest = "drivers/spmi/spmi-msm.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_spmi_single_byte(original))
+    dest = "drivers/phy/qcom/phy-qcom-snps-femto-v2.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_snps_resources(original))
+    for dest, patch in [("drivers/clk/clk-stub.c", patch_rpmh_clock_stub),
+                        ("drivers/power/regulator/qcom-rpmh-regulator.c", patch_pm8150_usb_supplies),
+                        ("drivers/soc/qcom/rpmh.c", patch_rpmh_sync),
+                        ("drivers/soc/qcom/rpmh-rsc.c", patch_rpmh_rsc)]:
+        original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+        (src / dest).write_text(patch(original))
+    shutil.copyfile(ROOT / "src/xboot_rpmh_cxo.c", src / "drivers/clk/xboot-rpmh-cxo.c")
+    dest = "drivers/clk/Makefile"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(original + "\nobj-$(CONFIG_QCOM_RPMH) += xboot-rpmh-cxo.o\n")
+    dest = "drivers/usb/gadget/f_acm.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_usb_acm(original))
+    dest = "drivers/usb/dwc3/dwc3-generic.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_dwc3_qscratch(original))
+    return src
+
+
+def main():
+    os.environ["SOURCE_DATE_EPOCH"] = "1790956800"
+    os.environ["KBUILD_BUILD_USER"] = "xboot"
+    os.environ["KBUILD_BUILD_HOST"] = "host"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=("op8", "qemu"))
+    parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    args = parser.parse_args()
+    src = prepare()
+    out = ROOT / "build" / args.target
+    out.mkdir(parents=True, exist_ok=True)
+    def make(*targets):
+        run("make", "-C", src, f"O={out}", "CROSS_COMPILE=aarch64-linux-gnu-", *targets)
+    make("qcom_defconfig" if args.target == "op8" else "qemu_arm64_defconfig")
+    fragment = ROOT / "configs" / ("instantnoodle.config" if args.target == "op8" else "qemu.config")
+    run("bash", src / "scripts/kconfig/merge_config.sh", "-m", "-O", out, out / ".config", fragment,
+        cwd=src)
+    make("olddefconfig")
+    make(f"-j{args.jobs}")
+    config = (out / ".config").read_text()
+    required = ["CONFIG_CMD_XBOOT=y", "CONFIG_ENV_IS_NOWHERE=y", "CONFIG_SHA256=y"]
+    if not all(item in config for item in required):
+        raise ValueError("required X-Boot settings missing")
+    if args.target == "op8" and any(f"CONFIG_{item}=y" in config for item in
+            ("XBOOT_QEMU_TEST", "FASTBOOT_FLASH", "USB_FUNCTION_MASS_STORAGE", "DFU",
+             "CMD_WRITE", "FAT_WRITE", "CMD_EXT4_WRITE", "CMD_MMC", "CMD_SCSI",
+             "CMD_EEPROM", "CMD_I2C", "CMD_USB", "CMD_SAVEENV")):
+        raise ValueError("phone config unexpectedly enables a forbidden feature")
+    print(f"X-Boot build complete: {out}")
+
+
+if __name__ == "__main__":
+    main()

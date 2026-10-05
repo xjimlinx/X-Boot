@@ -1,0 +1,25 @@
+{
+  "ThemeInitializationObserver.java": {
+    "reference": "frameworks/base/services/core/java/com/android/server/theming/ThemeInitializationObserver.java",
+    "reference_sha256": "44fa301b5e8f3649542a63bab402181a1d500d5fa5b1b440d2267ccdafeb3a56",
+    "patched_sha256": "76c92541f8a4c0c3a68432d9c0bd3b1f495f06f6542ec2d851600afdef016e01",
+    "patch_sha256": "39f3b21ab95b098e2c956aee16ffb9834a58a2af4b949b28475a07c8d43faece"
+  },
+  "ThemeInitializationObserverTest.java": {
+    "reference": "frameworks/base/services/tests/servicestests/src/com/android/server/theming/ThemeInitializationObserverTest.java",
+    "reference_sha256": "c059f774c749c60e25358fa5692939d4073e4bfdb1742773724eebf8ab636a72",
+    "patched_sha256": "93e14ec9c94228889e12364e555d30fea855a2a4ca3cb7d353afb39d18da43ee",
+    "patch_sha256": "09e10249a28d1f55282f1f030f9b2eebdf1951f9fea9a610deebc39c5b405ab5"
+  },
+  "checks": {
+    "production_java_host_javac_and_8_cases": true,
+    "cached_colors_register_before_read": true,
+    "phase600_recheck_after_wpms_load": true,
+    "missing_colors_normal_seed_initialization": true,
+    "atomic_trigger": true,
+    "overlay_confirmation_retained": true,
+    "aosp_instrumentation_tests_run": false,
+    "device_actions": false,
+    "sibling_source_edits": false
+  }
+}

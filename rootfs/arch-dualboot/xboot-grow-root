@@ -1,0 +1,21 @@
+#!/bin/sh
+# Grow only the explicitly identified Linux root filesystem; never edit GPT.
+set -eu
+[ "$(cat /etc/xboot-root)" = 'oneplus,instantnoodle' ]
+source=$(findmnt -n -o SOURCE /)
+device=$(readlink -f "$source")
+[ -b "$device" ]
+[ "$(findmnt -n -o FSTYPE /)" = ext4 ]
+[ "$(blkid -s LABEL -o value "$device")" = xboot-linux-root ]
+[ "$(blkid -s PARTLABEL -o value "$device")" = linux_root ]
+[ "$(blkid -s PARTUUID -o value "$device")" = 61761b39-dd93-4ef7-b5f4-4efbcd9e38e7 ]
+bytes=$(blockdev --getsize64 "$device")
+# Exact reviewed split; a different GPT requires a new reviewed image.
+[ "$bytes" -eq 118004645888 ]
+uuid=$(blkid -s UUID -o value "$device")
+stamp="$uuid $bytes"
+marker=/var/lib/xboot/root-grown
+[ ! -f "$marker" ] || [ "$(cat "$marker")" != "$stamp" ] || exit 0
+resize2fs "$device"
+install -d -m 0755 /var/lib/xboot
+printf '%s\n' "$stamp" >"$marker"

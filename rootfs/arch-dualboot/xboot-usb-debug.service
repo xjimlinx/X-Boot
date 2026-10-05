@@ -1,0 +1,14 @@
+[Unit]
+Description=Preserve or initialize X-Boot USB ACM and NCM debugging
+After=systemd-udevd.service local-fs.target
+Before=sshd.service serial-getty@ttyGS0.service
+ConditionPathExists=/etc/xboot-root
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/xboot-usb-debug
+RemainAfterExit=yes
+TimeoutStartSec=15
+
+[Install]
+WantedBy=multi-user.target

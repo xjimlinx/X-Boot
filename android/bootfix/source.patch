@@ -1,0 +1,92 @@
+--- a/frameworks/base/services/core/java/com/android/server/theming/ThemeInitializationObserver.java
++++ b/frameworks/base/services/core/java/com/android/server/theming/ThemeInitializationObserver.java
+@@ -19,6 +19,7 @@
+ import android.Manifest;
+ import android.annotation.RequiresPermission;
+ import android.app.WallpaperColors;
++import android.app.WallpaperManager;
+ import android.content.BroadcastReceiver;
+ import android.content.Context;
+ import android.content.Intent;
+@@ -33,6 +34,8 @@
+ import com.android.server.wallpaper.WallpaperManagerInternal;
+ import com.android.server.wm.WindowManagerInternal;
+ 
++import java.util.concurrent.atomic.AtomicBoolean;
++
+ /**
+  * Handles the events specifically required to move the theming system from
+  * "Booting" to "Ready".
+@@ -51,8 +54,8 @@
+     private final ThemeWallpaperManager mWallpaperManager;
+     private final ThemeEnvironment mEnvironment;
+ 
+-    private boolean mTriggered = false;
+-    private boolean mWaitingForOverlay = false;
++    private final AtomicBoolean mTriggered = new AtomicBoolean(false);
++    private volatile boolean mWaitingForOverlay = false;
+ 
+     private final WallpaperManagerInternal.ColorsChangedCallbackInternal mWallpaperListener =
+             this::onWallpaperColorsChanged;
+@@ -127,6 +130,10 @@
+             // Listen for the first wallpaper color change to kick off initialization.
+             mWallpaperManager.addOnColorsChangedListener(mWallpaperListener,
+                     BackgroundThread.getHandler());
++            // A loaded/persisted color need not produce a new change event. Register first
++            // so that neither an existing value nor a concurrent color update is missed.
++            BackgroundThread.getHandler().post(
++                    () -> initializeFromWallpaperState(userId, false));
+         } else {
+             if (!wallpaperManagerAvailable) {
+                 Slog.i(TAG, "Wallpaper service unavailable. Triggering immediate initialization.");
+@@ -143,10 +150,37 @@
+      */
+     @RequiresPermission(Manifest.permission.SUBSCRIBE_TO_KEYGUARD_LOCKED_STATE)
+     void onBootPhase(int phase) {
++        if (phase == SystemService.PHASE_THIRD_PARTY_APPS_CAN_START) {
++            // WallpaperManager has loaded and switched to the initial user by this phase.
++            // Re-read colors that were not available when listeners were registered.
++            // Missing colors use normal theme initialization's configured fallback seeds;
++            // waiting for BOOT_COMPLETED here would block the event that releases us.
++            final int userId = mEnvironment.getCurrentUserId();
++            BackgroundThread.getHandler().post(
++                    () -> initializeFromWallpaperState(userId, true));
++        }
+         if (phase == SystemService.PHASE_BOOT_COMPLETED) {
+-            if (mTriggered) return;
++            if (mTriggered.get()) return;
+             Slog.i(TAG, "Wallpaper colors not received by BOOT_COMPLETE. Forcing initialization.");
+             triggerInitialization(mEnvironment.getCurrentUserId());
++        }
++    }
++
++    @RequiresPermission(Manifest.permission.SUBSCRIBE_TO_KEYGUARD_LOCKED_STATE)
++    private void initializeFromWallpaperState(int userId, boolean useFallbackSeeds) {
++        if (mTriggered.get() || !mEnvironment.isBooting()
++                || userId != mEnvironment.getCurrentUserId()) {
++            return;
++        }
++        final WallpaperColors colors = mWallpaperManager.getWallpaperColors(
++                WallpaperManager.FLAG_SYSTEM, userId);
++        if (colors != null) {
++            Slog.i(TAG, "Initial wallpaper colors already available. Initializing theme.");
++            triggerInitialization(userId);
++        } else if (useFallbackSeeds) {
++            Slog.i(TAG, "Initial wallpaper colors unavailable after wallpaper startup. "
++                    + "Initializing theme with configured fallback seeds.");
++            triggerInitialization(userId);
+         }
+     }
+ 
+@@ -164,10 +198,9 @@
+     @RequiresPermission(Manifest.permission.SUBSCRIBE_TO_KEYGUARD_LOCKED_STATE)
+     private void triggerInitialization(int userId) {
+         // Only trigger if we are still in the booting phase and haven't triggered yet.
+-        if (mTriggered || !mEnvironment.isBooting()) {
++        if (!mEnvironment.isBooting() || !mTriggered.compareAndSet(false, true)) {
+             return;
+         }
+-        mTriggered = true;
+ 
+         Slog.i(TAG, "Triggering initialization for user " + userId);
+ 

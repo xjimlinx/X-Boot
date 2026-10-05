@@ -1,0 +1,42 @@
+{
+  "target": "oneplus,instantnoodle",
+  "linux": {
+    "bootargs": "quiet clk_ignore_unused pd_ignore_unused rdinit=/init androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3 panic=0 swiotlb=2048 xboot.root=PARTUUID=61761b39-dd93-4ef7-b5f4-4efbcd9e38e7 androidboot.xboot=1",
+    "kernel": {
+      "path": "../MainlineLinux-OP8/artifacts/linux-7.2.5-op8/Image.gz",
+      "sha256": "144be9ecbff6ee6de8669b1fad84c6608882d25fe6efc06199b3e55f9758c5d2"
+    },
+    "dtb": {
+      "path": "../MainlineLinux-OP8/artifacts/linux-7.2.5-op8/sm8250-oneplus-instantnoodle.dtb",
+      "sha256": "099618176c5b2c365969aa4248c4c48fce549752badc889513c46cc0d2a5fa2b"
+    },
+    "ramdisk": {
+      "path": "../MainlineLinux-OP8/artifacts/arch-rootfs/initramfs-arch.cpio.gz",
+      "sha256": "22ac53cd7f92f86fcafedd79424482ab04da852b5f2816c14f6eb8007bfb75f9"
+    },
+    "silent": true
+  },
+  "android": {
+    "slot": "a",
+    "project": "19821",
+    "dtb_index": 6,
+    "dtbo_indexes": [
+      17
+    ],
+    "selection_evidence": "Current board restored XeinOS, verified direct X-Boot handoff with ro.boot.xboot=1 on 2026-10-04; DTB6 DTBO17 project19821 slotA.",
+    "boot": {
+      "path": "../AOSP-OP8/out/xeinos-stock-calibration-20261004/current-backup/boot_a.img",
+      "sha256": "0375b50bf24d22701249267d2b4a7682995414569084983f02522e8ebf2e7e29"
+    },
+    "dtbo": {
+      "path": "../AOSP-OP8/out/xeinos-stock-calibration-20261004/current-backup/dtbo_a.img",
+      "sha256": "b80d64ff92b4e80c0efccdfcb0f46515d5b05a6f6b848bf71189d02cba3f34e0"
+    },
+    "ramdisk": {
+      "path": "artifacts/android-bootfix/diagnostic-ramdisk.lz4",
+      "sha256": "1630f7355eefc081af0c84596c19b4fe879f2273d70824b92d74b4bafb72d0e3"
+    }
+  },
+  "abl_shell": "android",
+  "usb_console": true
+}

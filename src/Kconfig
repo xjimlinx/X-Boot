@@ -1,0 +1,16 @@
+config CMD_XBOOT
+	bool "X-Boot multi-OS second-stage boot manager"
+	depends on ARM64 && CMD_BOOTI && FIT && OF_LIBFDT && LMB
+	select SHA256
+	select GZIP
+	select SUPPORT_RAW_INITRD
+	help
+	  Boot bounded, embedded-data FIT bundles with explicit Linux and Android
+	  entries. Does not write partitions or modify A/B metadata.
+
+config XBOOT_QEMU_TEST
+	bool "Allow QEMU handoff fixtures"
+	depends on CMD_XBOOT && ARCH_QEMU
+	help
+	  Test-only: allow qemu,virt FITs. Android orange/slot guards still apply.
+	  Never enable in a phone build.

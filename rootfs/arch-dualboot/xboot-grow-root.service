@@ -1,0 +1,12 @@
+[Unit]
+Description=Grow only the labelled X-Boot Linux root filesystem
+After=local-fs.target
+Before=multi-user.target
+ConditionPathExists=/etc/xboot-root
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/xboot-grow-root
+
+[Install]
+WantedBy=multi-user.target
