@@ -87,3 +87,12 @@ PID 1 验证，另生成与 F74 官包负载配套的独立实验容器，见
 菜单的配色、原生矢量图标、字体与布局均位于独立的纯 C canvas 层；图标按明确的
 语义角色选择，不解析命令或机型。新平台只需实现 framebuffer、输入与呈现适配，
 可复用同一套界面及局部刷新规则，见 [菜单渲染与迁移契约](docs/MENU_RENDERING.md)。
+
+> **协作通知**：用户正在刷写安卓内核，`boot` 槽与打包产物会变；其他 agent 仍在使用
+> **旧 X-Boot**。期间请勿并发设备操作或重建 `boot` 镜像。见 [NOTICE](NOTICE.md)。
+
+## 当前基线（2026-10-07）
+
+最新基线在分支 `feature/menu-design-tool`（HEAD `a0d7aba`），`main` 仍是初始快照。
+行为变更、已知失败（`xboot fastboot`）、A/B 槽、`boot` 分区内容、烧写方式和编辑器
+打包流程见 [基线交接](docs/BASELINE_HANDOFF.md)。设备操作需用户明确授权。

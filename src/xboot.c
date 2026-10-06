@@ -4,6 +4,7 @@
 #include <command.h>
 #include <cyclic.h>
 #include <env.h>
+#include <wdt.h>
 #include <fdt_support.h>
 #include <gzip.h>
 #include <image.h>
@@ -11,8 +12,16 @@
 #include <malloc.h>
 #include <mapmem.h>
 #include <stdio_dev.h>
+#include <sysreset.h>
 #include <time.h>
+#include <dm.h>
+#include <dm/device-internal.h>
+#include <dm/uclass.h>
+#include <dm/uclass-internal.h>
+#include <dm/ofnode.h>
+#include <power/pmic.h>
 #include <asm/global_data.h>
+#include <asm/io.h>
 #include <asm/unaligned.h>
 #include <linux/sizes.h>
 #include <linux/delay.h>
@@ -564,6 +573,163 @@ static int xb_menu_report(const char *action)
 	return CMD_RET_SUCCESS;
 }
 
+/*
+ * Return to the vendor bootloader's fastboot by setting the PMIC PON reboot-mode
+ * spare bits and warm-resetting, exactly like Linux "reboot bootloader" does.
+ * This is a single PMIC register write over SPMI: no partition, A/B metadata or
+ * persistent store is modified. Values come from the mainline OP8 tree
+ * (qcom,pm8998-pon, GEN2 reason shift 1; mode-bootloader = 0x2).
+ */
+#if CONFIG_IS_ENABLED(DM_PMIC)
+#define XB_PON_BASE		0x0800
+#define XB_PON_SOFT_RB_SPARE	0x8f
+#define XB_PON_REASON_SHIFT	1
+#define XB_PON_REASON_MASK	0xfe
+#define XB_PON_MODE_BOOTLOADER	0x2
+
+/* Write the PON soft-reboot spare bits (already shifted, 0 clears them). */
+static int xb_pon_spare(unsigned int bits)
+{
+	ofnode node = ofnode_path("/soc@0/spmi@c440000/pmic@0");
+	struct udevice *pmic;
+	int val, ret;
+
+	ret = uclass_find_device_by_ofnode(UCLASS_PMIC, node, &pmic);
+	if (ret) {
+		printf("X-Boot: PMIC not found (%d)\n", ret);
+		return -1;
+	}
+	if (!device_active(pmic)) {
+		ret = device_probe(pmic);
+		if (ret) {
+			printf("X-Boot: PMIC probe failed (%d)\n", ret);
+			return -1;
+		}
+	}
+	val = pmic_reg_read(pmic, XB_PON_BASE + XB_PON_SOFT_RB_SPARE);
+	if (val < 0) {
+		printf("X-Boot: PON read failed (%d)\n", val);
+		return -1;
+	}
+	val = (val & ~XB_PON_REASON_MASK) | ((int)bits & XB_PON_REASON_MASK);
+	ret = pmic_reg_write(pmic, XB_PON_BASE + XB_PON_SOFT_RB_SPARE, val);
+	if (ret) {
+		printf("X-Boot: PON write failed (%d)\n", ret);
+		return -1;
+	}
+	return 0;
+}
+#else
+static int xb_pon_spare(unsigned int bits)
+{
+	(void)bits;
+	return -1;
+}
+#endif
+
+static struct udevice *xb_sysreset_by_name(const char *name)
+{
+	struct udevice *dev;
+
+	for (uclass_first_device(UCLASS_SYSRESET, &dev); dev;
+	     uclass_next_device(&dev))
+		if (dev->driver && !strcmp(dev->driver->name, name))
+			return dev;
+	return NULL;
+}
+
+/*
+ * Reset the SoC. U-Boot's sysreset walk stops at the first -EINPROGRESS, which
+ * the PSCI handler returns whether or not the SMC actually reset the device.
+ * As an ABL payload the PSCI SYSTEM_RESET can return without resetting, so call
+ * PSCI explicitly (it keeps the PMIC state on success and does not return), then
+ * force the qcom PSHOLD hardware reset (writes PS_HOLD=0) since that always
+ * resets. Falls back to the generic do_reset.
+ */
+static void xb_reset_hardware(void)
+{
+	struct udevice *dev = xb_sysreset_by_name("psci-sysreset");
+
+	/* Warm reset preserves the PMIC PON soft-reboot reason. */
+	if (dev)
+		sysreset_request(dev, SYSRESET_COLD);	/* no-op if it returns */
+	dev = xb_sysreset_by_name("qcom_pshold");
+	if (dev)
+		sysreset_request(dev, SYSRESET_COLD);	/* real hardware reset */
+	do_reset(NULL, 0, 0, NULL);
+}
+
+static int xb_reboot(void)
+{
+	puts("X-Boot: rebooting\n");
+	udelay(20000);
+	xb_reset_hardware();
+	puts("X-Boot: reset returned; reboot not supported on this target\n");
+	return CMD_RET_FAILURE;
+}
+
+/* Drive the Qualcomm PS_HOLD line low from the control tree address, which
+ * removes all PMIC rails (the same thing the Linux msm-poweroff driver does). */
+static int xb_pshold_off(void)
+{
+	ofnode n = ofnode_by_compatible(ofnode_null(), "qcom,pshold");
+	fdt_addr_t addr;
+
+	if (!ofnode_valid(n))
+		return -1;
+	addr = ofnode_get_addr(n);
+	if (addr == FDT_ADDR_T_NONE)
+		return -1;
+	writel(0, map_physmem(addr, 4, MAP_NOCACHE));
+	mdelay(10000);
+	return 0;
+}
+
+static int xb_shutdown(void)
+{
+	puts("X-Boot: powering off\n");
+	udelay(20000);
+#if CONFIG_IS_ENABLED(SYSRESET)
+	sysreset_walk(SYSRESET_POWER_OFF);	/* PSCI SYSTEM_OFF if available */
+#endif
+	if (xb_pshold_off())
+		puts("X-Boot: PS_HOLD register unavailable\n");
+	printf("X-Boot: power off not supported on this target\n");
+	return CMD_RET_FAILURE;
+}
+
+/*
+ * Warm reset through the QCOM APSS watchdog: qcom_wdt_reset() writes WDT_RST=1,
+ * resetting the AP while the PMIC stays powered, so the PON soft-reboot reason
+ * set by the caller survives into the vendor ABL. A cold PS_HOLD reset drops it.
+ */
+static int xb_warm_reset(void)
+{
+	struct udevice *dev;
+
+	for (uclass_first_device(UCLASS_WDT, &dev); dev;
+	     uclass_next_device(&dev))
+		if (dev->driver && !strcmp(dev->driver->name, "qcom_wdt"))
+			return wdt_reset(dev);
+	return -1;
+}
+
+static int xb_fastboot_reboot(void)
+{
+	/* The OnePlus ABL selects fastboot from the PMIC PON reboot reason
+	 * (CheckPMICRebootReason); it does not read the misc BCB. Write the
+	 * mainline mode-bootloader value, then warm-reset so it survives. */
+	if (xb_pon_spare(XB_PON_MODE_BOOTLOADER << XB_PON_REASON_SHIFT)) {
+		puts("X-Boot: cannot request fastboot (PON write failed)\n");
+		return CMD_RET_FAILURE;
+	}
+	puts("X-Boot: requesting vendor fastboot (PON); warm reset\n");
+	udelay(20000);
+	if (xb_warm_reset())
+		xb_reset_hardware();	/* PSCI then PSHOLD fallback */
+	return CMD_RET_SUCCESS;	/* not reached if the reset fires */
+}
+
 static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
 	const void *fit;
@@ -580,6 +746,12 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 		puts("X-Boot: Console. Use 'run menucmd' to return to the selection page.\n");
 		return CMD_RET_SUCCESS;
 	}
+	if (argc == 2 && !strcmp(argv[1], "fastboot"))
+		return xb_fastboot_reboot();
+	if (argc == 2 && !strcmp(argv[1], "reboot"))
+		return xb_reboot();
+	if (argc == 2 && !strcmp(argv[1], "shutdown"))
+		return xb_shutdown();
 	if (argc == 2 && !strcmp(argv[1], "keys"))
 		return xb_keys_dump();
 	if (argc == 2 && !strcmp(argv[1], "usb-state")) {
@@ -631,6 +803,8 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 U_BOOT_CMD(xboot, 3, 0, do_xboot, "X-Boot Linux / Android boot manager",
 	   "discover - find FIT in the ABL-provided initrd\n"
 	   "xboot menu - selection page; result pages return without nesting\n"
+	   "xboot fastboot - set PMIC reboot mode and reset to the vendor fastboot\n"
+	   "xboot reboot | shutdown - reset or power off the device\n"
 	   "xboot keys | usb-state - read-only hardware diagnostics\n"
 	   "xboot usb-stop | usb-resume - debug USB ownership without booting\n"
 	   "xboot list | check - validate bounded boot bundle\n"

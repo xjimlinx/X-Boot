@@ -11,7 +11,7 @@ same renderer. The platform adapter owns allocation, input, framebuffer
 presentation, cache synchronization and boot commands.
 
 Icons use explicit `xb_menu_role` IDs: XeinOS, Arch, verify, systems, console,
-exit and generic. `xb_canvas_icon()` draws a role within a caller-specified
+exit, fastboot and generic. `xb_canvas_icon()` draws a role within a caller-specified
 optical box; `xb_canvas_entry_role()` accepts an explicit role for reordered
 menus. The existing `xb_canvas_entry()` is a compatibility wrapper mapping the
 current menu indices to roles. No icon is inferred from a title, language,
@@ -21,6 +21,17 @@ one size and center line; single-line labels are centered using font cap height.
 Exit uses the same stroke family alongside its centered footer label. Selected
 icons brighten against the existing red tile; unselected icons use warm gray.
 The icon column preserves the existing title inset and never enlarges a card.
+
+Every entry card follows one metric rule: the label scale is derived from the
+card height (not the menu index), the title and subtitle are vertically centred
+as a block, and any label is fitted to the standard text column by lowering the
+rendered glyph scale (not by substituting an image), then ellipsized only if
+scale 1 still cannot fit, so text never leaves its frame. The subtitle scale is
+always a fixed one-half of the title scale (rounded) and is re-derived after any
+fit shrink, so the two never drift apart. Overriding an entry height therefore
+rescales its text and icon consistently, and a subtitle is dropped only when the
+card is too short to hold both lines. The icon puck shrinks with the card, and
+the forward arrow keeps its own column on the title band.
 
 For another platform, reuse the canvas/role APIs and replace only
 `xboot_menu.c`'s display, allocation and presentation adapter. Preserve the
@@ -80,3 +91,37 @@ cc -std=gnu11 -O2 -Isrc src/xboot_menu_canvas.c tests/menu_canvas.c -o /tmp/xboo
 /tmp/xboot-menu-preview /tmp/xboot-menu-result.ppm result
 python3 -c "from PIL import Image; Image.open('/tmp/xboot-menu.ppm').save('artifacts/menu-preview.png'); Image.open('/tmp/xboot-menu-result.ppm').save('artifacts/menu-result.png')"
 ```
+
+Interactive design preview (`make preview`, or `python3 tools/menu_preview.py`)
+compiles `src/xboot_menu_canvas.c` with `tools/menu_preview.c` and serves a
+local design tool with a professional three-pane layout: a top toolbar (scene
+tabs and zoom), a left layer outline, a centre canvas, and a right contextual
+inspector. The outline groups elements into collapsible regions (top, content,
+other pages) with per-group and per-element visibility toggles; each
+tunable colour, metric and font has a matching control, including the top-light
+colour/height, logo gradient/scale, card colours/radius, accent bar, icon puck
+and scale, label/arrow colours, progress bar and result colours. The canvas
+renders at the display's physical pixel size and is shown 1:1, so glyphs stay
+crisp. Dragging the canvas vertically moves the selection and horizontally
+scrubs the countdown; clicking a card selects it and opens its inspector.
+Selecting an entry edits its labels, icon role and height. The renderer is
+unchanged; this is a host-side aid only and does not validate device scanout or
+input.
+
+## Optional design-tool theme
+
+`struct xb_canvas.theme` may point at a `struct xb_menu_theme`. A NULL theme is
+byte-for-byte firmware; tests assert incremental redraws still equal fresh
+renders both with and without a theme. `heights[]` and `gap` are in layout units
+and, when set, re-centre the card stack; text styles never move cards. Visibility
+flags use `-1` hide, `0` default, `1` show. Every token has a zero/negative
+"keep the default" value, so partial themes work. Beyond that, the theme carries
+the background, top-light colour and height, logo gradient and scale, card
+border/fill (normal and selected), corner radius, selected accent-bar gradient,
+icon puck/ink colours and puck scale, entry label colours, arrow colours, the
+transition progress-bar gradient, and the result card and status colours.
+`xb_canvas_entry_custom()` accepts an explicit name/subtitle/role so the tool can
+edit labels without changing `xb_canvas_entry_role()`'s semantic defaults.
+`tools/menu_preview.c` parses `theme.<name>`, `show.<name>`, `text.<id>.<field>`
+and `entry.<n>.<field>` tokens; `mode=regions` prints the card hit boxes the page
+uses for click selection.

@@ -3,9 +3,52 @@
 #include <env.h>
 #include <malloc.h>
 #include <video.h>
+#include <asm/global_data.h>
+#include <linux/libfdt.h>
 #include <linux/string.h>
 #include "xboot_menu.h"
 #include "xboot_menu_canvas.h"
+
+/* Optional theme baked from the design tool (tools/bake_theme.py). */
+#if defined(__has_include)
+# if __has_include("xboot_theme_generated.h")
+#  include "xboot_theme_generated.h"
+#  define XB_HAVE_BUILTIN_THEME 1
+# endif
+#endif
+
+DECLARE_GLOBAL_DATA_PTR;
+
+/* Show the A/B slot and unlock state the ABL put in /chosen bootargs. */
+static const char *slot_status(void)
+{
+	static char buf[96];
+	const char *args = NULL;
+	const char *slot = NULL, *state = NULL;
+	int chosen = fdt_path_offset(gd->fdt_blob, "/chosen");
+	int n;
+
+	if (chosen >= 0) {
+		int len;
+		const void *p = fdt_getprop(gd->fdt_blob, chosen, "bootargs", &len);
+		if (p) args = p;
+	}
+	if (args) {
+		const char *t = args;
+		while (t && *t) {
+			if (!strncmp(t, "androidboot.slot_suffix=", 24))
+				slot = t + 24;
+			else if (!strncmp(t, "androidboot.verifiedbootstate=", 30))
+				state = t + 30;
+			t = strchr(t, ' ');
+			if (t) t++;
+		}
+	}
+	n = snprintf(buf, sizeof(buf), "SLOT %s  STATE %s",
+		     slot ? slot : "?", state ? state : "?");
+	buf[n] = 0;
+	return buf;
+}
 
 #if CONFIG_IS_ENABLED(VIDEO)
 static struct udevice *display;
@@ -74,7 +117,7 @@ void xb_menu_begin(int count)
 	char *out, *err;
 	const char *vout, *verr;
 
-	if (drawing || count < 2 || count > 8 ||
+	if (drawing || count < 2 || count > XB_MAX_ENTRIES ||
 	    env_get_yesno("xboot_graphics") == 0 ||
 	    uclass_first_device_err(UCLASS_VIDEO, &display)) return;
 	priv = dev_get_uclass_priv(display);
@@ -117,6 +160,10 @@ void xb_menu_begin(int count)
 	} else {
 		drawing = true; remaining = -2; previous = -1;
 		entry_count = count; frame_ready = false;
+		xb_canvas_set_status(slot_status());
+#ifdef XB_HAVE_BUILTIN_THEME
+		canvas.theme = &xb_builtin_theme;
+#endif
 	}
 	free(out); free(err);
 }
@@ -137,8 +184,16 @@ void xb_menu_frame(int active, int count)
 void xb_menu_entry(int index, const char *title, int active, int count)
 {
 	if (!drawing) return;
-	if (full_frame || (previous != selected && (index == previous || index == selected)))
-		xb_canvas_entry(&canvas, index, title, active, count);
+	if (full_frame || (previous != selected && (index == previous || index == selected))) {
+#ifdef XB_HAVE_BUILTIN_THEME
+		if (index < (int)XB_BUILTIN_ENTRY_COUNT)
+			xb_canvas_entry_custom(&canvas, index, xb_builtin_entries[index].name,
+					       xb_builtin_entries[index].sub, active, count,
+					       (enum xb_menu_role)xb_builtin_entries[index].role);
+		else
+#endif
+			xb_canvas_entry(&canvas, index, title, active, count);
+	}
 	if (index == count - 1) {
 		if (full_frame) sync_frame();
 		else if (previous != selected) {

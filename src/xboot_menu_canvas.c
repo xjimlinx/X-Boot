@@ -6,6 +6,21 @@
 #define MUTED 0x918c8eU
 #define RED 0xf52c3eU
 #define ORANGE 0xff843eU
+/* Subtitle size is a fixed one-half of the title size, rounded up. */
+#define XB_SUB_SCALE(ts) (((ts) + 1) / 2)
+/* One uniform card height for every entry (in layout units); the exit row
+ * keeps its own short height. */
+#define XB_ENTRY_H 14
+/* Token overrides: a zero colour or non-positive metric keeps the firmware
+ * default, so a NULL theme is bit-for-bit identical. */
+#define COL(field, def) ((c)->theme && (c)->theme->field ? \
+	(c)->theme->field : (unsigned int)(def))
+#define MET(field, def) ((c)->theme && (c)->theme->field > 0 ? \
+	(c)->theme->field : (int)(def))
+
+/* Runtime status line (e.g. A/B slot) supplied by the platform adapter. */
+static const char *xb_status_text;
+void xb_canvas_set_status(const char *text) { xb_status_text = text; }
 
 #include "xboot_menu_font.h"
 
@@ -114,11 +129,25 @@ static unsigned int read_rgb(const struct xb_canvas *c, int x, int y)
  }
 }
 
-static int font_width(const char *s, int scale, int tracking)
+static const struct xb_glyph *font_glyphs(int scale, int bold,
+					  const unsigned char **atlas, int *cap)
 {
- const struct xb_glyph *glyphs = scale >= 5 ? xb_font_bold : xb_font_regular;
- int cap = scale >= 5 ? XB_FONT_CAP_BOLD : XB_FONT_CAP_REGULAR;
- int n = length(s), width = 0;
+ int heavy = bold < 0 ? scale >= 5 : bold;
+ if (heavy) {
+  if (atlas) *atlas = xb_alpha_bold;
+  *cap = XB_FONT_CAP_BOLD;
+  return xb_font_bold;
+ }
+ if (atlas) *atlas = xb_alpha_regular;
+ *cap = XB_FONT_CAP_REGULAR;
+ return xb_font_regular;
+}
+
+static int font_width(const char *s, int scale, int tracking, int bold)
+{
+ const struct xb_glyph *glyphs;
+ int cap, n = length(s), width = 0;
+ glyphs = font_glyphs(scale, bold, NULL, &cap);
  for (int i = 0; i < n; i++) {
   unsigned char ch = (unsigned char)s[i];
   if (ch < 32 || ch > 126) ch = '?';
@@ -128,11 +157,12 @@ static int font_width(const char *s, int scale, int tracking)
 }
 
 static void text(struct xb_canvas *c, int x, int y, const char *s, int scale,
-                 unsigned int rgb, int tracking)
+                 unsigned int rgb, int tracking, int bold)
 {
- const struct xb_glyph *glyphs = scale >= 5 ? xb_font_bold : xb_font_regular;
- const unsigned char *atlas = scale >= 5 ? xb_alpha_bold : xb_alpha_regular;
- int cap = scale >= 5 ? XB_FONT_CAP_BOLD : XB_FONT_CAP_REGULAR, height = 7 * scale;
+ const struct xb_glyph *glyphs;
+ const unsigned char *atlas;
+ int cap, height = 7 * scale;
+ glyphs = font_glyphs(scale, bold, &atlas, &cap);
  for (int i = 0; s && s[i] && i < 96; i++) {
   unsigned char ch = (unsigned char)s[i];
   const struct xb_glyph *g;
@@ -160,10 +190,123 @@ static void text(struct xb_canvas *c, int x, int y, const char *s, int scale,
  }
 }
 
-static void center(struct xb_canvas *c, int y, const char *s, int scale,
-                   unsigned int rgb, int tracking)
+static void style_resolve(const struct xb_canvas *c, enum xb_text_id id,
+			  int *scale, unsigned int *rgb, int *tracking, int *bold)
 {
- text(c, (c->width - font_width(s, scale, tracking)) / 2, y, s, scale, rgb, tracking);
+ const struct xb_text_style *t = c->theme ? &c->theme->text[id] : NULL;
+ *bold = -1;
+ if (!t) return;
+ if (t->scale_pct > 0) {
+  int s = *scale * t->scale_pct / 100;
+  *scale = s < 1 ? 1 : s;
+ }
+ if (t->tracking != XB_TRACKING_DEFAULT) *tracking = t->tracking;
+ if (t->rgb) *rgb = t->rgb;
+ if (t->bold >= 0) *bold = t->bold;
+}
+
+static void themed_center(struct xb_canvas *c, enum xb_text_id id, int y,
+			  const char *s, int scale, unsigned int rgb, int tracking)
+{
+ int bold;
+ style_resolve(c, id, &scale, &rgb, &tracking, &bold);
+ text(c, (c->width - font_width(s, scale, tracking, bold)) / 2, y, s, scale,
+      rgb, tracking, bold);
+}
+
+/* Editable text: a NULL theme entry keeps the firmware default string. */
+static const char *xstr(const struct xb_canvas *c, enum xb_str_id id, const char *def)
+{
+	return (c->theme && c->theme->str[id]) ? c->theme->str[id] : def;
+}
+
+/* Substitute the two zero-padded seconds digits into a "{s}" placeholder. */
+static void format_seconds(char *dst, int n, const char *fmt, int seconds)
+{
+	int i = 0, j = 0;
+
+	if (seconds < 0) seconds = 0;
+	if (seconds > 99) seconds = 99;
+	while (fmt && fmt[i] && j < n - 1) {
+		if (fmt[i] == '{' && fmt[i + 1] == 's' && fmt[i + 2] == '}' && j < n - 3) {
+			dst[j++] = (char)('0' + seconds / 10);
+			dst[j++] = (char)('0' + seconds % 10);
+			i += 3;
+		} else {
+			dst[j++] = fmt[i++];
+		}
+	}
+	dst[j] = 0;
+}
+
+static void copy_str(char *dst, int n, const char *src)
+{
+	int i = 0;
+
+	if (n <= 0) return;
+	while (src && src[i] && i + 1 < n) { dst[i] = src[i]; i++; }
+	dst[i] = 0;
+}
+
+/* Keep a rendered label inside the standard text column. Because the glyphs
+ * are rendered from the font, the fit is done by lowering the scale first
+ * (so the full text still shows), and only ellipsizing if scale 1 cannot fit. */
+static void fit_label(char *out, int outn, const char *s, int *scale,
+		      int tracking, int bold, int max_w)
+{
+	char tmp[104];
+	int len, keep, i;
+
+	if (!s) s = "";
+	while (*scale > 1 && font_width(s, *scale, tracking, bold) > max_w)
+		(*scale)--;
+	if (font_width(s, *scale, tracking, bold) <= max_w) {
+		copy_str(out, outn, s);
+		return;
+	}
+	if (font_width("...", *scale, tracking, bold) > max_w) {
+		copy_str(out, outn, s);
+		return;
+	}
+	len = length(s);
+	if (len > 96) len = 96;
+	for (keep = len; keep > 0; keep--) {
+		for (i = 0; i < keep; i++) tmp[i] = s[i];
+		tmp[keep] = '.'; tmp[keep + 1] = '.'; tmp[keep + 2] = '.';
+		tmp[keep + 3] = 0;
+		if (font_width(tmp, *scale, tracking, bold) <= max_w) {
+			copy_str(out, outn, tmp);
+			return;
+		}
+	}
+	copy_str(out, outn, s);
+}
+
+/* Ellipsize only: used once the scale is fixed, so the fixed title/subtitle
+ * ratio is never broken to make room. */
+static void clip_label(char *out, int outn, const char *s, int scale,
+		       int tracking, int bold, int max_w)
+{
+	char tmp[104];
+	int len, keep, i;
+
+	if (!s) s = "";
+	if (font_width(s, scale, tracking, bold) <= max_w) {
+		copy_str(out, outn, s);
+		return;
+	}
+	len = length(s);
+	if (len > 96) len = 96;
+	for (keep = len; keep > 0; keep--) {
+		for (i = 0; i < keep; i++) tmp[i] = s[i];
+		tmp[keep] = '.'; tmp[keep + 1] = '.'; tmp[keep + 2] = '.';
+		tmp[keep + 3] = 0;
+		if (font_width(tmp, scale, tracking, bold) <= max_w) {
+			copy_str(out, outn, tmp);
+			return;
+		}
+	}
+	copy_str(out, outn, s);
 }
 
 /* Four subpixel samples, round caps, one shared stroke weight. Integer-only
@@ -214,6 +357,18 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 		{7,9,11,12},{11,12,7,15},{14,16,18,16} };
 	static const signed char exit[][4] = {
 		{13,4,4,4},{4,4,4,20},{4,20,13,20},{10,12,22,12},{18,8,22,12},{22,12,18,16} };
+	/* Fastboot: a lightning bolt in the same 24-unit box. */
+	static const signed char fastboot[][4] = {
+		{13,3,7,14},{7,14,12,13},{12,13,9,21},{9,21,17,11},
+		{17,11,12,12},{12,12,13,3} };
+	/* Reboot: an open ring with an arrowhead at the gap. */
+	static const signed char reboot[][4] = {
+		{16,9,18,13},{18,13,16,17},{16,17,12,19},{12,19,8,17},{8,17,6,13},{6,13,8,9},
+		{16,9,12,5},{16,9,19,6} };
+	/* Shutdown: the power symbol, the same open ring with a top bar. */
+	static const signed char shutdown[][4] = {
+		{16,9,18,13},{18,13,16,17},{16,17,12,19},{12,19,8,17},{8,17,6,13},{6,13,8,9},
+		{12,4,12,12} };
 	const signed char (*segments)[4];
 	int n, weight, x, y;
 	if (!xb_canvas_valid(c) || size < 6 || size > 1024) return;
@@ -226,6 +381,9 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 	case XB_ROLE_VERIFY: segments = verify; n = sizeof(verify) / 4; break;
 	case XB_ROLE_SYSTEMS: segments = systems; n = sizeof(systems) / 4; break;
 	case XB_ROLE_EXIT: segments = exit; n = sizeof(exit) / 4; break;
+	case XB_ROLE_FASTBOOT: segments = fastboot; n = sizeof(fastboot) / 4; break;
+	case XB_ROLE_REBOOT: segments = reboot; n = sizeof(reboot) / 4; break;
+	case XB_ROLE_SHUTDOWN: segments = shutdown; n = sizeof(shutdown) / 4; break;
 	default: segments = console; n = sizeof(console) / 4; break;
 	}
 	for (int i = 0; i < n; i++)
@@ -238,6 +396,9 @@ enum xb_menu_role xb_menu_entry_role(int index, int count)
 	if (index < 0 || index >= count) return XB_ROLE_GENERIC;
 	if (index == count - 1) return XB_ROLE_EXIT;
 	if (index <= 4) return (enum xb_menu_role)index;
+	if (index == 5) return XB_ROLE_FASTBOOT;
+	if (index == 6) return XB_ROLE_REBOOT;
+	if (index == 7) return XB_ROLE_SHUTDOWN;
 	return XB_ROLE_GENERIC;
 }
 
@@ -258,7 +419,10 @@ static int in_ray(int x, int y, int r)
 
 static void logo(struct xb_canvas *c, int cx, int cy, int r)
 {
+	unsigned int a = COL(logo_a, RED), b = COL(logo_b, ORANGE);
 	int x, y;
+	if (c->theme && c->theme->logo_scale > 0)
+		r = r * c->theme->logo_scale / 100;
 	for (y = -r; y <= r; y++)
 		for (x = -r; x <= r; x++) {
 			int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
@@ -267,40 +431,78 @@ static void logo(struct xb_canvas *c, int cx, int cy, int r)
 			int ring = radius <= rr * rr && radius >= (rr - thick) * (rr - thick);
 			int ray = in_ray(-ax, -ay, r);
 			if (ring || ray)
-				dot(c, cx + x, cy + y, mix(RED, ORANGE, x + r, 2 * r));
+				dot(c, cx + x, cy + y, mix(a, b, x + r, 2 * r));
 		}
+}
+
+/* A theme flag of -1 hides the element; 0 keeps the firmware default. */
+#define SHOWN(field) (!c->theme || c->theme->field != -1)
+
+/* Fonts and visibility never move the cards; only explicit metric overrides do. */
+static int layout_overridden(const struct xb_canvas *c)
+{
+	int i;
+	if (!c->theme) return 0;
+	if (c->theme->gap > 0) return 1;
+	for (i = 0; i < XB_MAX_ENTRIES; i++)
+		if (c->theme->heights[i] > 0) return 1;
+	return 0;
 }
 
 struct xb_menu_layout xb_menu_layout(const struct xb_canvas *c, int count)
 {
 	struct xb_menu_layout l;
 	int hunit = c->height / (120 + (count > 2 ? count - 2 : 0) * 13);
+	int i, stack, content = 0;
+
 	l.unit = c->width / 80;
 	if (l.unit > hunit) l.unit = hunit;
 	if (l.unit < 2) l.unit = 2;
 	l.left = (c->width - 64 * l.unit) / 2;
 	l.width = 64 * l.unit;
-	l.top = (c->height - (75 + (count > 2 ? count - 2 : 0) * 13) * l.unit) / 2;
-	if (l.top < 42 * l.unit) l.top = 42 * l.unit;
-	l.main_h = 23 * l.unit;
+	l.main_h = XB_ENTRY_H * l.unit;
 	l.gap = 3 * l.unit;
-	l.tool_h = 10 * l.unit;
+	l.tool_h = XB_ENTRY_H * l.unit;
+	for (i = 0; i < XB_MAX_ENTRIES; i++)
+		l.heights[i] = XB_ENTRY_H * l.unit;
+	if (count > 4) l.heights[count - 1] = 5 * l.unit;
+	if (c->theme) {
+		if (c->theme->gap > 0) l.gap = c->theme->gap * l.unit;
+		for (i = 0; i < XB_MAX_ENTRIES; i++)
+			if (c->theme->heights[i] > 0)
+				l.heights[i] = c->theme->heights[i] * l.unit;
+	}
+	if (layout_overridden(c)) {
+		/* Center the stacked cards when the design tool overrides metrics. */
+		stack = count > 4 ? count - 1 : count;
+		for (i = 0; i < stack; i++) {
+			content += l.heights[i];
+			if (i < stack - 1) content += l.gap;
+		}
+		l.top = (c->height - content) / 2 - 7 * l.unit;
+		if (l.top < 30 * l.unit) l.top = 30 * l.unit;
+	} else {
+		l.top = (c->height - (75 + (count > 2 ? count - 2 : 0) * 13) * l.unit) / 2;
+		if (l.top < 42 * l.unit) l.top = 42 * l.unit;
+	}
 	return l;
 }
 
 struct xb_region xb_canvas_entry_region(const struct xb_canvas *c, int index, int count)
 {
 	struct xb_menu_layout l = xb_menu_layout(c, count);
-	/* Include long labels at small resolutions; their alpha pixels may extend
-	 * beyond the rounded card. The surrounding band is otherwise plain BG. */
-	struct xb_region r = { 0, l.top + 7 * l.unit, c->width,
-		index < 2 ? l.main_h : l.tool_h };
+	int i, y;
+
 	if (index < 0 || index >= count) return (struct xb_region) {0};
+	/* The exit row is bottom-anchored; other cards stack from the header. */
 	if (count > 4 && index == count - 1)
-		return (struct xb_region) {0, c->height - 22 * l.unit, c->width, 5 * l.unit};
-	if (index == 1) r.y += l.main_h + l.gap;
-	if (index >= 2) r.y += 2 * (l.main_h + l.gap) + (index - 2) * (l.tool_h + l.gap);
-	return r;
+		return (struct xb_region) {0, c->height - 17 * l.unit - l.heights[index],
+			c->width, l.heights[index]};
+	y = l.top + 7 * l.unit;
+	for (i = 0; i < index; i++) y += l.heights[i] + l.gap;
+	/* Long labels can spill past a card at small sizes, so the whole band
+	 * repaints; the surrounding rows are plain background. */
+	return (struct xb_region) {0, y, c->width, l.heights[index]};
 }
 
 struct xb_region xb_canvas_countdown_region(const struct xb_canvas *c)
@@ -316,17 +518,46 @@ void xb_canvas_frame(struct xb_canvas *c, int active, int count)
 	(void)active;
 	if (!xb_canvas_valid(c)) return;
 	l = xb_menu_layout(c, count); u = l.unit;
-	rect(c, 0, 0, c->width, c->height, BG);
+	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
 	/* A restrained warm top light, avoiding a full-screen gradient. */
-	for (i = 0; i < 12 * u; i++)
-		rect(c, 0, i, c->width, 1, mix(0x271016U, BG, i, 12 * u));
-	logo(c, c->width / 2, l.top - 28 * u, 10 * u);
-	center(c, l.top - 13 * u, "XEINOS", u / 2 + 1, TEXT, u);
-	center(c, l.top - 6 * u, "OCTOBER ZWEI", u / 5 + 1, ORANGE, u / 2);
-	text(c, l.left + 2 * u, l.top, "CHOOSE YOUR SYSTEM", u / 5 + 1, MUTED, u / 3 + 1);
-	text(c, l.left + l.width - 15 * u, l.top, "X-BOOT", u / 5 + 1, MUTED, u / 3 + 1);
-	center(c, c->height - 10 * u, "UP / DOWN - MOVE     ENTER OR POWER - SELECT", u / 6 + 1, MUTED, 0);
-	center(c, c->height - 5 * u, "USB 1 ANDROID / 2 LINUX / C CONSOLE", u / 6 + 1, MUTED, u / 4);
+	if (SHOWN(show_glow)) {
+		int gh = MET(glow_h, 12) * u;
+		unsigned int gc = COL(glow, 0x271016U);
+		for (i = 0; i < gh; i++)
+			rect(c, 0, i, c->width, 1, mix(gc, COL(bg, BG), i, gh));
+	}
+	if (SHOWN(show_logo)) {
+		int dx = c->theme ? c->theme->logo_dx : 0;
+		int dy = c->theme ? c->theme->logo_dy : 0;
+		logo(c, c->width / 2 + dx * u, l.top - 28 * u + dy * u, 10 * u);
+	}
+	if (SHOWN(show_brand)) {
+		themed_center(c, XB_TX_BRAND_TITLE, l.top - 13 * u,
+			      xstr(c, XB_STR_BRAND_TITLE, "X-BOOT"), u / 2 + 1, TEXT, u);
+		themed_center(c, XB_TX_BRAND_SUB, l.top - 6 * u,
+			      xstr(c, XB_STR_BRAND_SUB, "OCTOBER ZWEI"), u / 5 + 1, ORANGE, u / 2);
+	}
+	if (SHOWN(show_header)) {
+		/* One centred header line: the right segment is appended when set. */
+		const char *hl = xstr(c, XB_STR_HEADER_LEFT, "CHOOSE YOUR SYSTEM");
+		const char *hr = xstr(c, XB_STR_HEADER_RIGHT, "X-BOOT V0.1");
+		char hdr[200];
+		int n = 0, k;
+
+		for (k = 0; hl && hl[k] && n < (int)sizeof(hdr) - 1; k++) hdr[n++] = hl[k];
+		if (hr && hr[0]) {
+			const char *sep = "    ";
+			for (k = 0; sep[k] && n < (int)sizeof(hdr) - 1; k++) hdr[n++] = sep[k];
+			for (k = 0; hr[k] && n < (int)sizeof(hdr) - 1; k++) hdr[n++] = hr[k];
+		}
+		hdr[n] = 0;
+		themed_center(c, XB_TX_HEADER, l.top, hdr, u / 5 + 1, MUTED, u / 3 + 1);
+	}
+	if (xb_status_text && xb_status_text[0])
+		themed_center(c, XB_TX_HEADER, l.top + 4 * u, xb_status_text,
+			      u / 6 + 1, ORANGE, u / 4);
+	/* Bottom key/USB hints were removed by request; only the exit row and the
+	 * auto-boot countdown share the footer. */
 }
 
 void xb_canvas_entry(struct xb_canvas *c, int index, const char *title,
@@ -335,61 +566,152 @@ void xb_canvas_entry(struct xb_canvas *c, int index, const char *title,
 	xb_canvas_entry_role(c, index, title, active, count, xb_menu_entry_role(index, count));
 }
 
+static void default_label(enum xb_menu_role role, const char **name, const char **sub)
+{
+	*sub = NULL;
+	if (role == XB_ROLE_XEINOS) { *name = "ANDROID"; *sub = "XEINOS - OCTOBER ZWEI"; }
+	if (role == XB_ROLE_ARCH) { *name = "LINUX"; *sub = "ARCH LINUX ARM"; }
+	if (role == XB_ROLE_VERIFY) *name = "VERIFY BOOT BUNDLE";
+	if (role == XB_ROLE_SYSTEMS) *name = "AVAILABLE SYSTEMS";
+	if (role == XB_ROLE_CONSOLE) *name = "RESCUE CONSOLE";
+	if (role == XB_ROLE_EXIT) *name = "RETURN TO CONSOLE";
+	if (role == XB_ROLE_FASTBOOT) *name = "FASTBOOT";
+	if (role == XB_ROLE_REBOOT) *name = "REBOOT";
+	if (role == XB_ROLE_SHUTDOWN) *name = "SHUTDOWN";
+}
+
 void xb_canvas_entry_role(struct xb_canvas *c, int index, const char *title,
 			 int active, int count, enum xb_menu_role role)
 {
+	const char *name = title && title[0] && title[1] == '.' ? title + 3 : title;
+	const char *sub = NULL;
+	default_label(role, &name, &sub);
+	xb_canvas_entry_custom(c, index, name, sub, active, count, role);
+}
+
+void xb_canvas_entry_custom(struct xb_canvas *c, int index, const char *name,
+			    const char *sub, int active, int count,
+			    enum xb_menu_role role)
+{
 	struct xb_menu_layout l;
-	int u, x, y, h, selected, ts;
-	const char *name, *sub;
+	int u, x, y, h, selected, ts, ss, two, maxw, maxs, puck, ny, sy;
+	int ntrack, nbold, strack, sbold;
+	unsigned int ncolor, scolor;
+	char nb[104], sb[104], lb[104];
 	struct xb_region r;
 	if (!xb_canvas_valid(c) || index < 0 || index >= count) return;
+	/* Empty label falls back to the semantic default for the role. */
+	if ((!name || !name[0]) && !(count > 4 && index == count - 1))
+		default_label(role, &name, &sub);
 	l = xb_menu_layout(c, count); u = l.unit; x = l.left;
 	/* Clear only this entry before alpha blending: no old highlight or glyphs. */
 	r = xb_canvas_entry_region(c, index, count);
 	rect(c, r.x, r.y, r.width, r.height, BG);
-	if (count > 4 && index == count - 1) {
-		int tw = font_width("0 OR ESC - RETURN TO CONSOLE", u / 5 + 1, u / 3);
-		int tx = (c->width - tw - 5 * u) / 2;
-		xb_canvas_icon(c, role, tx + 2 * u, c->height - 21 * u + 7 * (u / 5 + 1) / 2,
-			       3 * u, index == active ? ORANGE : MUTED);
-		text(c, tx + 5 * u, c->height - 21 * u, "0 OR ESC - RETURN TO CONSOLE",
-		     u / 5 + 1, index == active ? ORANGE : MUTED, u / 3);
-		return;
-	}
 	y = r.y; h = r.height;
 	selected = index == active;
-	round_rect(c, x, y, l.width, h, 2 * u, selected ? 0x8e2934U : 0x30272bU);
-	round_rect(c, x + 1, y + 1, l.width - 2, h - 2, 2 * u,
-		   selected ? 0x2d161cU : 0x17151aU);
-	if (selected) {
-		int j;
-		for (j = 0; j < h - 4 * u; j++)
-			rect(c, x + 2 * u, y + 2 * u + j, u / 3 + 1, 1,
-			     mix(RED, ORANGE, j, h - 4 * u));
+
+	if (count > 4 && index == count - 1) {
+		/* Standard footer row: the same height-derived scale as a card. */
+		const char *label = name && name[0] ? name : "0 OR ESC - RETURN TO CONSOLE";
+		unsigned int ink = selected ? ORANGE : MUTED;
+		int scale = u / 5 + 1, track = u / 3, bold = -1, tw, tx, vmax;
+
+		style_resolve(c, XB_TX_EXIT, &scale, &ink, &track, &bold);
+		vmax = (h - 2) / 7;
+		if (vmax < 1) vmax = 1;
+		if (scale > vmax) scale = vmax;
+		if (scale < 1) scale = 1;
+		maxw = c->width - 6 * u;
+		if (maxw < u) maxw = u;
+		fit_label(lb, sizeof(lb), label, &scale, track, bold, maxw);
+		tw = font_width(lb, scale, track, bold);
+		tx = (c->width - tw - 5 * u) / 2;
+		xb_canvas_icon(c, role, tx + 2 * u, y + h / 2, 3 * u, ink);
+		text(c, tx + 5 * u, y + (h - 7 * scale) / 2, lb, scale, ink, track, bold);
+		return;
 	}
-	round_rect(c, x + 5 * u, y + h / 2 - 3 * u, 6 * u, 6 * u, u,
-		   selected ? 0xf43b42U : 0x302a30U);
-	xb_canvas_icon(c, role, x + 8 * u, y + h / 2, 4 * u, selected ? TEXT : 0xb9afb2U);
-	name = title && title[0] && title[1] == '.' ? title + 3 : title;
-	sub = NULL;
-	if (role == XB_ROLE_XEINOS) { name = "ANDROID"; sub = "XEINOS - OCTOBER ZWEI"; }
-	if (role == XB_ROLE_ARCH) { name = "LINUX"; sub = "ARCH LINUX ARM"; }
-	if (role == XB_ROLE_VERIFY) name = "VERIFY BOOT BUNDLE";
-	if (role == XB_ROLE_SYSTEMS) name = "AVAILABLE SYSTEMS";
-	if (role == XB_ROLE_CONSOLE) name = "RESCUE CONSOLE";
-	if (role == XB_ROLE_EXIT) name = "RETURN TO CONSOLE";
-	ts = index < 2 ? u / 2 : u / 4 + 1;
-	if (ts < 1) ts = 1;
-	text(c, x + 15 * u, y + h / 2 - (sub ? 5 * u : 7 * ts / 2), name, ts,
-	     selected ? TEXT : 0xc8c1c2U, ts);
-	if (sub)
-		text(c, x + 15 * u, y + h / 2 + 3 * u, sub, u / 5 + 1, MUTED, u / 3);
-	/* Crisp forward affordance. */
+
+	/* One metric rule for every card: the label scale follows the card height,
+	 * never the index, and is truncated to the standard text column. Any height
+	 * or label length therefore stays inside a consistent frame. */
+	ts = (h + 30) / 46;
+	if (ts < 2) ts = 2;
+	two = SHOWN(show_subtitle) && sub && sub[0];
+	maxw = l.width - 23 * u;	/* title column stops before the arrow */
+	if (maxw < u) maxw = u;
+	maxs = l.width - 22 * u;	/* subtitle also stays clear of the arrow */
+	if (maxs < maxw) maxs = maxw;
+	puck = 6 * u;
+	if (puck > h - 2 * u) puck = h - 2 * u;
+	if (c->theme && c->theme->icon_scale > 0)
+		puck = puck * c->theme->icon_scale / 100;
+	if (puck < 3) puck = 3;
+
+	ntrack = ts; nbold = -1;
+	ncolor = selected ? COL(name_sel, TEXT) : COL(name, 0xc8c1c2U);
+	strack = u / 4; sbold = -1; scolor = MUTED;
+	style_resolve(c, XB_TX_ENTRY_NAME, &ts, &ncolor, &ntrack, &nbold);
 	{
+		/* Take subtitle colour/weight/tracking, but never its size: the
+		 * title:subtitle ratio stays fixed at 2:1 for every card. */
+		int ignored = XB_SUB_SCALE(ts);
+		style_resolve(c, XB_TX_ENTRY_SUB, &ignored, &scolor, &strack, &sbold);
+	}
+	if (ts < 1) ts = 1;
+	{
+		int vmax = (h - 2 * u) / 7;
+		if (vmax < 1) vmax = 1;
+		if (ts > vmax) ts = vmax;
+	}
+	/* Shrink the title until both fixed-ratio lines fit; the subtitle follows. */
+	while (ts > 1 &&
+	       (font_width(name ? name : "", ts, ntrack, nbold) > maxw ||
+		(two && font_width(sub, XB_SUB_SCALE(ts), strack, sbold) > maxs)))
+		ts--;
+	ss = XB_SUB_SCALE(ts);
+	two = two && (7 * ts + u + 7 * ss <= h - 2 * u);
+	clip_label(nb, sizeof(nb), name ? name : "", ts, ntrack, nbold, maxw);
+	if (two)
+		clip_label(sb, sizeof(sb), sub, ss, strack, sbold, maxs);
+	if (two) {
+		int total = 7 * ts + u + 7 * ss;
+		ny = y + (h - total) / 2;
+		sy = ny + 7 * ts + u;
+	} else {
+		ny = y + (h - 7 * ts) / 2;
+		sy = ny;
+	}
+
+	if (SHOWN(show_card)) {
+		int rad = MET(card_radius, 2) * u;
+		round_rect(c, x, y, l.width, h, rad,
+			   selected ? COL(card_border_sel, 0x8e2934U) : COL(card_border, 0x30272bU));
+		round_rect(c, x + 1, y + 1, l.width - 2, h - 2, rad,
+			   selected ? COL(card_fill_sel, 0x2d161cU) : COL(card_fill, 0x17151aU));
+		if (selected) {
+			int j;
+			for (j = 0; j < h - 4 * u; j++)
+				rect(c, x + 2 * u, y + 2 * u + j, u / 3 + 1, 1,
+				     mix(COL(accent_a, RED), COL(accent_b, ORANGE), j, h - 4 * u));
+		}
+	}
+	if (SHOWN(show_icon)) {
+		round_rect(c, x + 5 * u, y + h / 2 - puck / 2, puck, puck, u,
+			   selected ? COL(puck_sel, 0xf43b42U) : COL(puck, 0x302a30U));
+		xb_canvas_icon(c, role, x + 5 * u + puck / 2, y + h / 2, puck * 2 / 3,
+			       selected ? COL(icon_sel, TEXT) : COL(icon, 0xb9afb2U));
+	}
+	if (SHOWN(show_label))
+		text(c, x + 15 * u, ny, nb, ts, ncolor, ntrack, nbold);
+	if (two)
+		text(c, x + 15 * u, sy, sb, ss, scolor, strack, sbold);
+	/* Crisp forward affordance. */
+	if (SHOWN(show_arrow)) {
 		int j;
+		unsigned int ac = selected ? COL(arrow_sel, ORANGE) : COL(arrow, MUTED);
 		for (j = 0; j < 2 * u; j++) {
-			rect(c, x + l.width - 7 * u + j / 2, y + h / 2 - 2 * u + j, u / 4 + 1, 1, selected ? ORANGE : MUTED);
-			rect(c, x + l.width - 7 * u + j / 2, y + h / 2 + 2 * u - j, u / 4 + 1, 1, selected ? ORANGE : MUTED);
+			rect(c, x + l.width - 7 * u + j / 2, y + h / 2 - 2 * u + j, u / 4 + 1, 1, ac);
+			rect(c, x + l.width - 7 * u + j / 2, y + h / 2 + 2 * u - j, u / 4 + 1, 1, ac);
 		}
 	}
 }
@@ -405,31 +727,39 @@ void xb_canvas_transition(struct xb_canvas *c, const char *title)
 	else if (title && title[0] == '2') name = "BOOTING LINUX";
 	else if (title && title[0] == '3') name = "VERIFYING BUNDLE";
 	else if (title && title[0] == '4') name = "READING SYSTEMS";
-	rect(c, 0, 0, c->width, c->height, BG);
-	logo(c, c->width / 2, c->height / 2 - 15 * u, 10 * u);
-	center(c, c->height / 2 + 4 * u, name, u / 3 + 1, TEXT, u / 2);
-	center(c, c->height / 2 + 12 * u, "XEINOS - OCTOBER ZWEI", u / 6 + 1, MUTED, u / 3);
+	name = xstr(c, XB_STR_TRANS_TITLE, name);
+	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
+	if (SHOWN(show_logo)) {
+		int dx = c->theme ? c->theme->logo_dx : 0;
+		int dy = c->theme ? c->theme->logo_dy : 0;
+		logo(c, c->width / 2 + dx * u, c->height / 2 - 15 * u + dy * u, 10 * u);
+	}
+	themed_center(c, XB_TX_TRANS_TITLE, c->height / 2 + 4 * u, name, u / 3 + 1, TEXT, u / 2);
+	themed_center(c, XB_TX_TRANS_SUB, c->height / 2 + 12 * u,
+		      xstr(c, XB_STR_TRANS_SUB, "X-BOOT - OCTOBER ZWEI"), u / 6 + 1, MUTED, u / 3);
 	for (int i = 0; i < 30 * u; i++)
 		rect(c, c->width / 2 - 15 * u + i, c->height / 2 + 20 * u, 1, u / 4 + 1,
-		     mix(RED, ORANGE, i, 30 * u));
+		     mix(COL(bar_a, RED), COL(bar_b, ORANGE), i, 30 * u));
 }
 
 void xb_canvas_countdown(struct xb_canvas *c, int seconds)
 {
 	struct xb_menu_layout l;
-	char caption[] = "ANDROID STARTS IN 00 S - ANY KEY TO PAUSE";
+	char caption[128];
 	int u;
 	if (!xb_canvas_valid(c)) return;
 	l = xb_menu_layout(c, 6); u = l.unit;
-	rect(c, 0, c->height - 30 * u, c->width, 5 * u, BG);
+	rect(c, 0, c->height - 30 * u, c->width, 5 * u, COL(bg, BG));
 	if (seconds < 0) {
-		center(c, c->height - 29 * u, "AUTOBOOT PAUSED - CHOOSE WHEN READY", u / 5 + 1, MUTED, u / 5);
+		themed_center(c, XB_TX_COUNTDOWN, c->height - 29 * u,
+			      xstr(c, XB_STR_COUNTDOWN_PAUSED, "AUTOBOOT PAUSED - CHOOSE WHEN READY"),
+			      u / 5 + 1, MUTED, u / 5);
 		return;
 	}
-	if (seconds > 99) seconds = 99;
-	caption[18] = '0' + seconds / 10;
-	caption[19] = '0' + seconds % 10;
-	center(c, c->height - 29 * u, caption, u / 5 + 1, ORANGE, u / 5);
+	format_seconds(caption, sizeof(caption),
+		       xstr(c, XB_STR_COUNTDOWN, "ANDROID STARTS IN {s} S - ANY KEY TO PAUSE"),
+		       seconds);
+	themed_center(c, XB_TX_COUNTDOWN, c->height - 29 * u, caption, u / 5 + 1, ORANGE, u / 5);
 }
 
 void xb_canvas_result(struct xb_canvas *c, const char *title,
@@ -439,15 +769,31 @@ void xb_canvas_result(struct xb_canvas *c, const char *title,
 	int u, y;
 	if (!xb_canvas_valid(c)) return;
 	l = xb_menu_layout(c, 6); u = l.unit; y = c->height / 2;
-	rect(c, 0, 0, c->width, c->height, BG);
-	logo(c, c->width / 2, y - 31 * u, 10 * u);
-	center(c, y - 13 * u, title ? title : "BOOT INFORMATION", u / 3 + 1, TEXT, u / 3);
-	round_rect(c, l.left, y - 3 * u, l.width, 26 * u, 2 * u, 0x30272bU);
-	round_rect(c, l.left + 1, y - 3 * u + 1, l.width - 2, 26 * u - 2, 2 * u, 0x17151aU);
-	center(c, y + u, success ? "READY" : "ATTENTION NEEDED", u / 4 + 1,
-	       success ? ORANGE : RED, u / 3);
-	center(c, y + 10 * u, line1 ? line1 : "", u / 5 + 1, TEXT, 0);
-	center(c, y + 16 * u, line2 ? line2 : "", u / 5 + 1, MUTED, 0);
-	center(c, c->height - 12 * u, "POWER / ENTER / ESC - BACK TO MENU", u / 6 + 1, ORANGE, 0);
-	center(c, c->height - 6 * u, "XEINOS - OCTOBER ZWEI", u / 6 + 1, MUTED, u / 4);
+	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
+	if (SHOWN(show_logo)) {
+		int dx = c->theme ? c->theme->logo_dx : 0;
+		int dy = c->theme ? c->theme->logo_dy : 0;
+		logo(c, c->width / 2 + dx * u, y - 31 * u + dy * u, 10 * u);
+	}
+	themed_center(c, XB_TX_RESULT_TITLE, y - 13 * u,
+		      title ? title : "BOOT INFORMATION", u / 3 + 1, TEXT, u / 3);
+	if (SHOWN(show_card)) {
+		int rad = MET(card_radius, 2) * u;
+		round_rect(c, l.left, y - 3 * u, l.width, 26 * u, rad,
+			   COL(result_card, 0x30272bU));
+		round_rect(c, l.left + 1, y - 3 * u + 1, l.width - 2, 26 * u - 2, rad,
+			   COL(result_card_fill, 0x17151aU));
+	}
+	themed_center(c, XB_TX_RESULT_STATUS, y + u,
+		      success ? xstr(c, XB_STR_RESULT_STATUS_OK, "READY") :
+				xstr(c, XB_STR_RESULT_STATUS_BAD, "ATTENTION NEEDED"),
+		      u / 4 + 1, success ? COL(status_ok, ORANGE) : COL(status_bad, RED), u / 3);
+	themed_center(c, XB_TX_RESULT_LINE, y + 10 * u, line1 ? line1 : "", u / 5 + 1, TEXT, 0);
+	themed_center(c, XB_TX_RESULT_LINE, y + 16 * u, line2 ? line2 : "", u / 5 + 1, MUTED, 0);
+	themed_center(c, XB_TX_RESULT_HINT, c->height - 12 * u,
+		      xstr(c, XB_STR_RESULT_HINT1, "POWER / ENTER / ESC - BACK TO MENU"),
+		      u / 6 + 1, ORANGE, 0);
+	themed_center(c, XB_TX_RESULT_HINT, c->height - 6 * u,
+		      xstr(c, XB_STR_RESULT_HINT2, "X-BOOT - OCTOBER ZWEI"),
+		      u / 6 + 1, MUTED, u / 4);
 }

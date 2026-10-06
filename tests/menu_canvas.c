@@ -21,7 +21,7 @@ static void check(int w, int h, enum xb_pixel_format format)
 	int n = format == XB_RGB565 ? 2 : 4;
 	size_t stride = w * n + 31, size = stride * h;
 	unsigned char *storage = malloc(size + 128), *expected = malloc(size);
-	struct xb_canvas c = { storage + 64, size, stride, w, h, format };
+	struct xb_canvas c = { storage + 64, size, stride, w, h, format, NULL };
 	assert(storage && expected);
 	memset(storage, 0xa5, size + 128);
 	assert(xb_canvas_valid(&c));
@@ -41,6 +41,7 @@ static void check(int w, int h, enum xb_pixel_format format)
 	}
 	assert(xb_menu_entry_role(0, 6) == XB_ROLE_XEINOS);
 	assert(xb_menu_entry_role(5, 6) == XB_ROLE_EXIT);
+	assert(xb_menu_entry_role(5, 7) == XB_ROLE_FASTBOOT);
 	assert(xb_menu_entry_role(7, 8) == XB_ROLE_EXIT);
 	assert(xb_menu_entry_role(-1, 6) == XB_ROLE_GENERIC);
 	menu(&c, 0); memcpy(expected, c.pixels, size);
