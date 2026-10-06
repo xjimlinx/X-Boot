@@ -32,19 +32,9 @@ X-Boot 是一个基于 **U-Boot v2026.01** 的二级引导器：它被原厂 ABL
 
 ## 启动链路
 
-```mermaid
-flowchart TD
-    P[Qualcomm ROM / PBL] --> XBL[原厂 XBL / TrustZone]
-    XBL --> ABL[原厂 ABL]
-    ABL -->|Android header-v2| XB["X-Boot (U-Boot)"]
-    XB --> DISC["xboot discover：从 /chosen 取 FIT"]
-    DISC --> MENU{{"图形菜单 + 倒计时"}}
-    MENU -->|1 Android / XeinOS| A["校验 SHA-256 → booti → Android 内核"]
-    MENU -->|2 Linux / Arch| L["校验 SHA-256 → booti → Linux 内核"]
-    MENU -->|Verify / Systems| R["信息结果页"]
-    MENU -->|Console| C["U-Boot 救援控制台"]
-    MENU -->|Fastboot / Reboot / Shutdown| S["命令（见下）"]
-```
+<p align="center">
+  <img src="docs/images/boot-chain.png" alt="X-Boot 启动链路" width="82%">
+</p>
 
 X-Boot 不替换 XBL/ABL，而是作为 A/B 槽里的 boot 镜像被加载；`boot_a/boot_b` 里除了
 X-Boot 本体，还内嵌 `xboot.itb`（Android 与 Linux 两套 kernel/ramdisk/dtb）和控制树。
