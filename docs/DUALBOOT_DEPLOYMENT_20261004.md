@@ -37,6 +37,13 @@
   `0x800`）不一致，或被重初始化；“防回退”硬保证未成立。
 - rs4 镜像 `artifacts/op8-dualboot-lpi-rs4-persistent/boot_a.img`（sha `452effb5…`）已刷两槽，
   记录 `artifacts/device-trial-20261004/boot-both-rs4-003512/`。
+- 进一步静态分析原厂 ABL（`device-work/20260930-<serial>/abl-decompressed-3078.bin`）：
+  它用 **PMIC PON 重启原因**（`CheckPMICRebootReason`/`GetAllPonReasons`/`PmicPwrOnProtocol`）
+  选择 fastboot/recovery，**没有** `bootonce-bootloader`/`boot-fastboot` 字符串（不读 misc BCB）。
+  据此改为 PON + **QCOM 看门狗热复位**（`qcom_wdt` `wdt_reset` 写 `WDT_RST=1`，只复位 AP、PMIC 不掉电）。
+  rs5 `artifacts/op8-dualboot-lpi-rs5-persistent/boot_a.img`（sha `d5cb2444…`）刷两槽，
+  记录 `artifacts/device-trial-20261004/boot-both-rs5-004838/`。
+- **结论：`xboot fastboot` 真机仍失败，标记未解决。** Reboot、Shutdown 可用。
 
 ## 当前实测状态（2026-10-04 16:38 更新）
 

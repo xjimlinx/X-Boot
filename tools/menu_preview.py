@@ -14,6 +14,8 @@ Usage:
 """
 import argparse
 import base64
+import datetime
+import hashlib
 import json
 import os
 import subprocess
@@ -109,6 +111,50 @@ def cached(kind, raw, state):
     return CACHE[key]
 
 
+def bootmenu_commands():
+    """Parse src/xboot.env bootmenu_N=Title=command into a list."""
+    out = []
+    path = os.path.join(ROOT, "src", "xboot.env")
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line.startswith("bootmenu_"):
+                continue
+            _, _, value = line.partition("=")
+            title, _, command = value.partition("=")
+            out.append({"title": title, "command": command})
+    return out
+
+
+def run_package(design):
+    """Bake the design, build U-Boot and produce a flashable boot image."""
+    os.makedirs(BUILD, exist_ok=True)
+    design_path = os.path.join(BUILD, "design.json")
+    with open(design_path, "w") as f:
+        json.dump(design, f)
+    header = os.path.join(ROOT, "src", "xboot_theme_generated.h")
+    subprocess.run([sys.executable, "tools/bake_theme.py", design_path, header],
+                   cwd=ROOT, check=True)
+    subprocess.run(["make", "op8"], cwd=ROOT, check=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    outdir = "artifacts/op8-editor-%s" % stamp
+    profile = design.get("profile") or "configs/local-op8-dualboot-lpi-candidate.json"
+    subprocess.run([sys.executable, "scripts/package.py", "--profile", profile,
+                    "--output", outdir], cwd=ROOT, check=True)
+    exp = os.path.join(outdir, "xboot-op8-experimental.img")
+    pdir = outdir + "-persistent"
+    subprocess.run([sys.executable, "scripts/prepare_persistent_boot.py",
+                    "--image", exp, "--output", os.path.join(pdir, "boot_a.img")],
+                   cwd=ROOT, check=True)
+    image = os.path.join(pdir, "boot_a.img")
+    with open(image, "rb") as f:
+        sha = hashlib.sha256(f.read()).hexdigest()
+    return {"image": image, "experimental": exp, "sha256": sha, "profile": profile,
+            "steps": ["fastboot -s <serial> flash boot_b %s" % image,
+                      "fastboot -s <serial> flash boot_a %s" % image,
+                      "fastboot -s <serial> set_active a"]}
+
+
 PAGE = r"""<!doctype html>
 <html lang="zh">
 <meta charset="utf-8">
@@ -134,6 +180,10 @@ PAGE = r"""<!doctype html>
   .zoom { display: flex; gap: 4px; }
   .zoom button { border: 1px solid var(--line); background: var(--panel2); padding: 4px 9px; }
   .zoom button.active { border-color: var(--accent); color: #fff; }
+  .buildbtn { border: 1px solid var(--accent); background: #241820; color: #ff843e;
+    border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; white-space: nowrap; }
+  .buildbtn:disabled { opacity: .55; cursor: progress; }
+  input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
   .spacer { flex: 1; }
   .meta { color: var(--dim); font-size: 11px; max-width: 330px; text-align: right; line-height: 1.3; }
   .hintbar { padding: 8px 12px; color: var(--dim); font-size: 11px; border-bottom: 1px solid var(--line); }
@@ -188,6 +238,16 @@ PAGE = r"""<!doctype html>
   .font .name { color: #c9c9d1; font-size: 12px; margin-bottom: 4px; }
   input[type=color] { width: 100%; height: 28px; background: var(--panel2);
     border: 1px solid var(--line); border-radius: 6px; }
+  #modal { position: fixed; inset: 0; background: #000a; display: flex; align-items: center;
+    justify-content: center; z-index: 50; }
+  #modal[hidden] { display: none; }
+  #modal .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px; width: min(600px, 92vw); max-height: 82vh; overflow: auto; }
+  #modal h2 { margin: 0 0 10px; font-size: 14px; color: #fff; }
+  #modal a.dl { display: inline-block; margin: 4px 8px 4px 0; padding: 6px 10px; border-radius: 6px;
+    border: 1px solid var(--accent); color: var(--accent); text-decoration: none; font-size: 12px; }
+  #modal pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+    overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 </style>
 <header id="topbar">
   <div class="brand">X-BOOT<span>设计器</span></div>
@@ -203,11 +263,17 @@ PAGE = r"""<!doctype html>
     <button data-zoom="1.5">150%</button>
     <button data-zoom="2">200%</button>
   </div>
+  <button id="buildb" class="buildbtn" title="烘焙当前设计并打包成可烧写镜像">构建可烧写镜像</button>
   <div class="meta" id="meta"></div>
 </header>
 <aside id="layers"></aside>
 <main id="stage"><img id="screen" alt="X-Boot menu preview" draggable="false"></main>
 <aside id="inspector"></aside>
+<div id="modal" hidden><div class="card">
+  <h2 id="modaltitle">可烧写镜像已生成</h2>
+  <div id="buildout"></div>
+  <button class="buildbtn" id="modalclose">关闭</button>
+</div></div>
 <script>
 const $ = id => document.getElementById(id);
 const img = $('screen');
@@ -320,6 +386,9 @@ function makeState() {
 }
 const state = makeState();
 const ui = { sel:{ kind:'canvas' }, zoom:1, collapsed:{} };
+let COMMANDS = [];
+fetch('/env').then(r => r.json()).then(d => { COMMANDS = d.commands || []; });
+let PACKAGING = null;
 
 function setPath(path, value) {
   const parts = path.split('.');
@@ -534,6 +603,11 @@ function entryInspector(i) {
     <div class="field"><label class="row">高度 <span class="val" id="h${i}">${e.h || '默认'}</span></label>
       <input type="range" min="0" max="40" value="${e.h}" data-bind="entries.${i}.h">
       <div class="note">文字随高度自适应，副标题固定为主标题的 1/2。</div></div>
+    <div class="subhead">对应操作</div>
+    <div class="field"><label>菜单动作（src/xboot.env bootmenu_${i}）</label>
+      <input type="text" class="mono" readonly
+        value="${esc((COMMANDS[i] || {}).command || '（由 xboot.env 定义）')}"></div>
+    <div class="note">固件启动时执行该命令。${i === state.entries.length - 1 ? '（退出项，对应 ESC/0）' : ''}</div>
     <div class="subhead">标题字体</div>${fontBlock('entry_name')}
     <div class="subhead">副题字体</div>${fontBlock('entry_sub')}`;
 }
@@ -670,6 +744,37 @@ $('topbar').addEventListener('click', e => {
   if (z) { ui.zoom = Number(z.dataset.zoom); renderToolbar(); schedule(); }
 });
 
+$('buildb').addEventListener('click', async () => {
+  if (PACKAGING) return;
+  PACKAGING = true;
+  const b = $('buildb'); const old = b.textContent;
+  b.disabled = true; b.textContent = '构建中…';
+  $('meta').textContent = '烘焙设计并构建镜像（bake + make op8 + package）…';
+  try {
+    const res = await fetch('/package?state=' + encodeState(state));
+    if (!res.ok) throw new Error(await res.text());
+    const d = await res.json();
+    $('meta').textContent = '镜像完成：' + d.image + ' · ' + d.sha256.slice(0, 12) + '…';
+    const dl = p => '/download?path=' + encodeURIComponent(p);
+    $('buildout').innerHTML =
+      '<div class="field"><label>固件镜像（96 MiB，带 AVB footer，可直接刷 boot_a/boot_b）</label>' +
+      '<a class="dl" href="' + dl(d.image) + '">下载 boot 镜像</a>' +
+      (d.experimental ? '<a class="dl" href="' + dl(d.experimental) + '">下载实验镜像（无 AVB）</a>' : '') +
+      '</div><div class="note">profile: ' + d.profile + '<br>sha256: ' + d.sha256 + '</div>' +
+      '<div class="field"><label>烧写命令（自行执行）</label><pre>' + d.steps.join('\n') + '</pre></div>';
+    $('modaltitle').textContent = '可烧写镜像已生成';
+    $('modal').hidden = false;
+  } catch (err) {
+    $('meta').textContent = '构建失败：' + err.message;
+    $('buildout').innerHTML = '<pre>构建失败：\n' + err.message + '</pre>';
+    $('modaltitle').textContent = '构建失败';
+    $('modal').hidden = false;
+  } finally {
+    PACKAGING = null; b.disabled = false; b.textContent = old;
+  }
+});
+$('modalclose').addEventListener('click', () => { $('modal').hidden = true; });
+
 /* ---------- rendering requests ---------- */
 function encodeState(s) {
   const bytes = new TextEncoder().encode(JSON.stringify(s || state));
@@ -804,6 +909,36 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(str(exc).encode(), "text/plain; charset=utf-8", 500)
                 return
             self._send(body, "image/bmp" if kind == "bmp" else "application/json")
+            return
+        if parsed.path == "/env":
+            body = json.dumps({"commands": bootmenu_commands()}).encode()
+            self._send(body, "application/json")
+            return
+        if parsed.path == "/package":
+            try:
+                _, state = self._state(parsed)
+                body = json.dumps(run_package(state)).encode()
+            except Exception as exc:  # noqa: BLE001 - report build errors to the page
+                self._send(str(exc).encode(), "text/plain; charset=utf-8", 500)
+                return
+            self._send(body, "application/json")
+            return
+        if parsed.path == "/download":
+            rel = parse_qs(parsed.query).get("path", [""])[0]
+            base = os.path.realpath(os.path.join(ROOT, "artifacts"))
+            full = os.path.realpath(rel if os.path.isabs(rel) else os.path.join(ROOT, rel))
+            if not full.startswith(base + os.sep) or not os.path.isfile(full):
+                self.send_error(403)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="%s"' % os.path.basename(full))
+            self.send_header("Content-Length", str(os.path.getsize(full)))
+            self.end_headers()
+            with open(full, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    self.wfile.write(chunk)
             return
         self.send_error(404)
 

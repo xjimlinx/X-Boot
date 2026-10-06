@@ -9,6 +9,14 @@
 #include "xboot_menu.h"
 #include "xboot_menu_canvas.h"
 
+/* Optional theme baked from the design tool (tools/bake_theme.py). */
+#if defined(__has_include)
+# if __has_include("xboot_theme_generated.h")
+#  include "xboot_theme_generated.h"
+#  define XB_HAVE_BUILTIN_THEME 1
+# endif
+#endif
+
 DECLARE_GLOBAL_DATA_PTR;
 
 /* Show the A/B slot and unlock state the ABL put in /chosen bootargs. */
@@ -153,6 +161,9 @@ void xb_menu_begin(int count)
 		drawing = true; remaining = -2; previous = -1;
 		entry_count = count; frame_ready = false;
 		xb_canvas_set_status(slot_status());
+#ifdef XB_HAVE_BUILTIN_THEME
+		canvas.theme = &xb_builtin_theme;
+#endif
 	}
 	free(out); free(err);
 }
@@ -173,8 +184,16 @@ void xb_menu_frame(int active, int count)
 void xb_menu_entry(int index, const char *title, int active, int count)
 {
 	if (!drawing) return;
-	if (full_frame || (previous != selected && (index == previous || index == selected)))
-		xb_canvas_entry(&canvas, index, title, active, count);
+	if (full_frame || (previous != selected && (index == previous || index == selected))) {
+#ifdef XB_HAVE_BUILTIN_THEME
+		if (index < (int)XB_BUILTIN_ENTRY_COUNT)
+			xb_canvas_entry_custom(&canvas, index, xb_builtin_entries[index].name,
+					       xb_builtin_entries[index].sub, active, count,
+					       (enum xb_menu_role)xb_builtin_entries[index].role);
+		else
+#endif
+			xb_canvas_entry(&canvas, index, title, active, count);
+	}
 	if (index == count - 1) {
 		if (full_frame) sync_frame();
 		else if (previous != selected) {

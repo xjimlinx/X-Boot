@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* X-Boot: a read-only, second-stage Linux/Android boot manager. */
-#include <blk.h>
 #include <bootm.h>
 #include <command.h>
 #include <cyclic.h>
 #include <env.h>
-#include <part.h>
-#include <scsi.h>
-#include <ufs.h>
+#include <wdt.h>
 #include <fdt_support.h>
 #include <gzip.h>
 #include <image.h>
@@ -701,74 +698,36 @@ static int xb_shutdown(void)
 	return CMD_RET_FAILURE;
 }
 
-#if CONFIG_IS_ENABLED(UFS) && CONFIG_IS_ENABLED(SCSI) && CONFIG_IS_ENABLED(BLK)
 /*
- * Set the Android bootloader command (BCB) in the misc partition, exactly what
- * Android's "reboot bootloader" does (command = "bootonce-bootloader"). Unlike
- * the PON soft-reboot spare this survives any reset type, so the vendor ABL
- * reliably re-enters fastboot. Writes only the first misc block.
+ * Warm reset through the QCOM APSS watchdog: qcom_wdt_reset() writes WDT_RST=1,
+ * resetting the AP while the PMIC stays powered, so the PON soft-reboot reason
+ * set by the caller survives into the vendor ABL. A cold PS_HOLD reset drops it.
  */
-static int xb_misc_set_bcb(const char *command)
+static int xb_warm_reset(void)
 {
-	struct blk_desc *desc;
-	struct disk_partition info;
-	char *buf;
-	int ret;
+	struct udevice *dev;
 
-	/* UFS is exposed as a SCSI block device; bring it up. */
-	ufs_probe();
-	scsi_scan(false);
-
-	ret = blk_get_device_part_str("scsi", "0", &desc, &info, 1);
-	if (ret < 0 || !desc) {
-		printf("X-Boot: no scsi block device (%d)\n", ret);
-		return -1;
-	}
-	if (part_get_info_by_name(desc, "misc", &info) < 0) {
-		puts("X-Boot: misc partition not found\n");
-		return -1;
-	}
-	buf = malloc(desc->blksz);
-	if (!buf)
-		return -1;
-	if (blk_dread(desc, info.start, 1, buf) != 1) {
-		puts("X-Boot: misc read failed\n");
-		free(buf);
-		return -1;
-	}
-	memset(buf, 0, 32);
-	snprintf(buf, 32, "%s", command);
-	if (blk_dwrite(desc, info.start, 1, buf) != 1) {
-		puts("X-Boot: misc write failed\n");
-		free(buf);
-		return -1;
-	}
-	free(buf);
-	return 0;
-}
-#else
-static int xb_misc_set_bcb(const char *command)
-{
-	(void)command;
+	for (uclass_first_device(UCLASS_WDT, &dev); dev;
+	     uclass_next_device(&dev))
+		if (dev->driver && !strcmp(dev->driver->name, "qcom_wdt"))
+			return wdt_reset(dev);
 	return -1;
 }
-#endif
 
 static int xb_fastboot_reboot(void)
 {
-	if (xb_misc_set_bcb("bootonce-bootloader")) {
-		/* Fall back to the mainline PON soft-reboot spare. */
-		puts("X-Boot: BCB write failed; trying PON reboot mode\n");
-		if (xb_pon_spare(XB_PON_MODE_BOOTLOADER << XB_PON_REASON_SHIFT)) {
-			puts("X-Boot: cannot request fastboot\n");
-			return CMD_RET_FAILURE;
-		}
+	/* The OnePlus ABL selects fastboot from the PMIC PON reboot reason
+	 * (CheckPMICRebootReason); it does not read the misc BCB. Write the
+	 * mainline mode-bootloader value, then warm-reset so it survives. */
+	if (xb_pon_spare(XB_PON_MODE_BOOTLOADER << XB_PON_REASON_SHIFT)) {
+		puts("X-Boot: cannot request fastboot (PON write failed)\n");
+		return CMD_RET_FAILURE;
 	}
-	puts("X-Boot: requesting vendor fastboot; resetting\n");
-	/* Let the console flush, then reset. */
+	puts("X-Boot: requesting vendor fastboot (PON); warm reset\n");
 	udelay(20000);
-	xb_reset_hardware();
-	return CMD_RET_SUCCESS;	/* not reached */
+	if (xb_warm_reset())
+		xb_reset_hardware();	/* PSCI then PSHOLD fallback */
+	return CMD_RET_SUCCESS;	/* not reached if the reset fires */
 }
 
 static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])

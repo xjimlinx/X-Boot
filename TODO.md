@@ -18,12 +18,14 @@ not touch the device unless the user explicitly authorizes it.
       direct mapped write of `qcom,pshold` = 0.
 
 ## Commands
-- [ ] `xboot fastboot` **still fails** on hardware (2026-10-05). The BCB path
-      (UFS via SCSI, write `bootonce-bootloader` to `misc`) and the PON fallback
-      both failed to make the vendor ABL enter fastboot; no scsi/misc error was
-      printed, so the write likely did not take or the ABL ignores it. Next:
-      log/verify the UFS/SCSI bring-up and the exact misc offset the stock ABL
-      reads, or enable X-Boot's own fastboot gadget.
+- [ ] `xboot fastboot` **FAILED on hardware (2026-10-05)** — treated as
+      unresolved. Static analysis of the stock ABL shows it selects fastboot
+      from the **PMIC PON reboot reason** (`CheckPMICRebootReason`), not from
+      the misc BCB. Tried: (a) misc BCB `bootonce-bootloader` via UFS/SCSI,
+      (b) PON soft-reboot spare, (c) PON + QCOM watchdog warm reset
+      (`qcom_wdt` `wdt_reset`). None entered vendor fastboot. Next: disassemble
+      `CheckPMICRebootReason` to find the exact PON register/value, or use
+      X-Boot's own fastboot gadget.
 - [ ] X-Boot's own fastboot gadget (`CONFIG_USB_FUNCTION_FASTBOOT`) is still
       disabled; if enabled, handle UDC arbitration with `usbacm`.
 

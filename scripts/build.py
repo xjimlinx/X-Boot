@@ -53,8 +53,9 @@ def prepare():
                  "cmd/xboot_usb_state.h", "drivers/usb/dwc3/dwc3-generic.c",
                  "drivers/phy/qcom/phy-qcom-snps-femto-v2.c",
                  "drivers/clk/clk-stub.c", "drivers/clk/Makefile", "drivers/clk/xboot-rpmh-cxo.c",
-                 "drivers/power/regulator/qcom-rpmh-regulator.c", "drivers/soc/qcom/rpmh.c",
-                 "drivers/soc/qcom/rpmh-rsc.c"}
+                 "drivers/power/regulator/qcom-rpmh-regulator.c",                  "drivers/soc/qcom/rpmh.c",
+                 "drivers/soc/qcom/rpmh-rsc.c",
+                 "cmd/xboot_theme_generated.h"}
     status = subprocess.check_output(["git", "-C", str(src), "status", "--porcelain=v1",
                                       "-z", "--untracked-files=all"]).decode().split("\0")
     unexpected = [record for record in status if record and record[3:] not in generated]
@@ -74,6 +75,12 @@ def prepare():
                          ("arch/arm/mach-snapdragon/xboot_ddr.h", "src/xboot_ddr.h"),
                          ("board/qualcomm/xboot.env", "src/xboot.env")):
         shutil.copyfile(ROOT / origin, src / dest)
+    # Optional design-tool theme (present only after "build image" in the editor).
+    theme_header = ROOT / "src" / "xboot_theme_generated.h"
+    if theme_header.exists():
+        shutil.copyfile(theme_header, src / "cmd" / "xboot_theme_generated.h")
+    elif (src / "cmd" / "xboot_theme_generated.h").exists():
+        (src / "cmd" / "xboot_theme_generated.h").unlink()
     for dest, addition in (("cmd/Makefile", "\nobj-$(CONFIG_CMD_XBOOT) += xboot.o xboot_menu.o xboot_menu_canvas.o xboot_keys.o\n"),
                            ("cmd/Kconfig", "\n" + (ROOT / "src/Kconfig").read_text())):
         # Always derive changes from the pinned source, making this idempotent.
