@@ -8,8 +8,10 @@ parser.add_argument('--running-btf-sha256',required=True,help='SHA verified by t
 args=parser.parse_args()
 ROOT=args.output.resolve()
 assert ROOT.is_relative_to(REPO/'artifacts'), 'Output must stay inside X-Boot/artifacts'
-BUILD=pathlib.Path('MainlineLinux-OP8/build/kernel-7.2.5-op8')
-SRC=pathlib.Path('MainlineLinux-OP8/artifacts/linux-7.2.5-op8/modules-root/lib/modules/7.2.5-op8-mainline')
+import os
+MAINLINE=pathlib.Path(os.environ.get('OP8_MAINLINE', REPO.parent/'MainlineLinux-OP8'))
+BUILD=MAINLINE/'build/kernel-7.2.5-op8'
+SRC=MAINLINE/'artifacts/linux-7.2.5-op8/modules-root/lib/modules/7.2.5-op8-mainline'
 REL='7.2.5-op8-mainline'
 DST=ROOT/'fullmodules/lib/modules'/REL
 EXPECTED=args.running_btf_sha256

@@ -11,7 +11,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / 'rootfs/arch-dualboot'
-DEFAULT_SOURCE = Path('MainlineLinux-OP8/artifacts/arch-rootfs/archlinux-in2010-rootfs.ext4')
+# Sibling checkout; override with OP8_MAINLINE for a different layout.
+MAINLINE = Path(os.environ.get('OP8_MAINLINE', ROOT.parent / 'MainlineLinux-OP8'))
+DEFAULT_SOURCE = MAINLINE / 'artifacts/arch-rootfs/archlinux-in2010-rootfs.ext4'
 DEFAULT_SOURCE_SHA256 = 'f81ace652dc84da55e91b88b4b7eb0eb1f9d59652a0769bf5a5fcc0a61f39764'
 DEFAULT_MODULE_MANIFEST = ROOT / 'artifacts/arch-touch-fix/matching-modules-manifest.json'
 DEFAULT_MODULE_TREE = ROOT / 'artifacts/arch-touch-fix/fullmodules'

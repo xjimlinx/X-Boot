@@ -14,7 +14,7 @@
 
 后续主 agent 已安装完整匹配模块，用户确认触摸恢复。随后经重启到 bootloader 再临时启动 Linux，完整模块自动加载通过：s6sy761 出现在 event3，BPF/BTF 加载错误为 0，Plasma 运行。证据为 `artifacts/dualboot-half/linux-reboot-success.json` 与 `linux-reboot-matched-success.log`。这是重启验证，尚未验证断电冷启动。
 
-参考源位于 `MainlineLinux-OP8`。旧原始 6GiB 镜像是 `artifacts/arch-rootfs/archlinux-in2010-rootfs.ext4`，SHA256 `f81ace652dc84da55e91b88b4b7eb0eb1f9d59652a0769bf5a5fcc0a61f39764`。
+参考源位于兄弟目录 `../MainlineLinux-OP8`。旧原始 6GiB 镜像是 `artifacts/arch-rootfs/archlinux-in2010-rootfs.ext4`，SHA256 `f81ace652dc84da55e91b88b4b7eb0eb1f9d59652a0769bf5a5fcc0a61f39764`。
 
 s6sy761 三份模块的 `.text`、`.modinfo` 相同，而 `.BTF` 不同：
 

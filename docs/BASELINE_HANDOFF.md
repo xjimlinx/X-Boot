@@ -5,7 +5,7 @@ touching X-Boot, the dual-boot layout, or the `boot` partitions.
 
 ## Where the new baseline is
 
-- Repository: `X-Boot` (branch `feature/menu-design-tool`).
+- Repository: this X-Boot checkout (branch `feature/menu-design-tool`).
 - HEAD: `a0d7aba` (editor bake/package/download) — on top of
   `64aa56c` → `c68c481` → `57878dc` → `78e8527` → `5bbc273`.
 - `main` still points at `5bbc273` (initial snapshot). The branch is **not**

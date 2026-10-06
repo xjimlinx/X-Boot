@@ -12,7 +12,7 @@
 - **用户报告：选择 Fastboot 菜单项后无法进入 fastboot mode（原厂 ABL 未进入 fastboot）。**
   即 `xboot fastboot` 的 PMIC PON reboot-mode 路径在本机未生效。无法从本次判断是 PON 寄存器
   写入未执行，还是原厂 ABL 不采用该编码；该项**当前不可用，标记为未解决**。没有发生分区写入。
-- 回滚镜像保留：`AOSP-OP8/out/xeinos-stock-calibration-20261004/current-backup/boot_a.img`
+- 回滚镜像保留：兄弟目录 `../AOSP-OP8/out/xeinos-stock-calibration-20261004/current-backup/boot_a.img`
   （sha256 `0375b50bf24d22701249267d2b4a7682995414569084983f02522e8ebf2e7e29`）。
 - 现象：重启后又回到旧 X-Boot。**原因未完全确定。** 可能是本项目屏蔽
   `op8-mark-slot-successful` 导致 A/B 重试耗尽后切到另一槽（旧版留在 boot_b，仓库历次

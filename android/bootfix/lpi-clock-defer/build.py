@@ -40,12 +40,12 @@ def cp_tree(source, destination):
 
 
 def rewrite_cache(cache, source, old_source, old_out):
-    source_prefixes = [str(old_source),
-                       "AOSP-OP8/kernel/oneplus/sm8250",
-                       "<aosp>/kernel/oneplus/sm8250"]
-    out_prefixes = [str(old_out),
-                    "AOSP-OP8/out/op8-kernel-no-cfi",
-                    "<aosp>/out/op8-kernel-no-cfi"]
+    # Extra stale prefixes come from the environment, not the source tree.
+    source_prefixes = [str(old_source)]
+    out_prefixes = [str(old_out)]
+    if os.environ.get("OP8_AOSP"):
+        source_prefixes.append(os.environ["OP8_AOSP"] + "/kernel/oneplus/sm8250")
+        out_prefixes.append(os.environ["OP8_AOSP"] + "/out/op8-kernel-no-cfi")
     changed = []
     for path in cache.rglob("*"):
         if path.is_symlink():
