@@ -1,12 +1,13 @@
 <h1 align="center">X-Boot</h1>
 
 <p align="center">
-  <b>OnePlus 8 (SM8250 / instantnoodle / IN2010)</b> 的 Linux + Android 多系统二级引导器
+  可移植的 <b>Linux + Android 多系统二级引导器</b> ·
+  当前主要面向 <b>OnePlus 8 (SM8250 / instantnoodle)</b> · 规划中：NX569J 等更多设备
 </p>
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue">
-  <img alt="platform" src="https://img.shields.io/badge/platform-OnePlus%208%20%C2%B7%20SM8250-brightgreen">
+  <img alt="devices" src="https://img.shields.io/badge/devices-OP8%20%C2%B7%20NX569J%20(planned)-brightgreen">
   <img alt="base" src="https://img.shields.io/badge/base-U--Boot%20v2026.01-orange">
   <img alt="status" src="https://img.shields.io/badge/status-experimental-yellow">
 </p>
@@ -21,6 +22,10 @@ X-Boot 是一个基于 **U-Boot v2026.01** 的二级引导器：它被原厂 ABL
 镜像加载，随后接管启动流程，**校验 FIT 负载并让用户在 Linux 与 Android 之间选择**。
 界面由纯 C 的 framebuffer canvas 渲染，带原生矢量图标、抗锯齿字体与局部重绘；同一套
 渲染代码在主机上生成预览，也可在网页设计器里实时调整并打包成可烧写镜像。
+
+它**不是专为 OP8 编写的专用引导器**：当前以 OnePlus 8 (SM8250) 为首要目标并已完成
+真机验证，但菜单渲染、打包工具与负载交接均有清晰的迁移边界，后续会加入更多设备
+（见 [路线图](#路线图)）。
 
 > **只读原型**：不做签名/AVB 验证、防回滚或信任链；不修改 A/B 元数据、不写分区。
 > 相关行为与边界见 [设计](docs/DESIGN.md) 与 [验证](docs/VALIDATION.md)。
@@ -122,6 +127,17 @@ docs/                 设计、验证、部署与交接文档
   BCB）；Reboot/Shutdown 可用。
 - “重启回到旧 X-Boot”的成因未定论：可能 A/B 重试回退，也可能是并发刷写覆盖镜像。
 - 未实现签名验证/AVB/防回滚；真机验证为部分完成，细节见验证与部署记录。
+
+## 路线图
+
+X-Boot 是可移植的多系统引导器，**不是单机型专用**。
+
+- [x] **OnePlus 8 / SM8250**：图形菜单、USB 控制台、Linux/Android 交接、五五双系统（真机验证）。
+- [ ] **NX569J**（下一个目标设备）：移植框架 + 设备适配（framebuffer、输入、引导负载、打包 profile）。
+- [ ] **通用化**：新设备只需实现显示/输入/负载适配，即可复用菜单渲染与网页设计器。
+- [ ] 修复 `xboot fastboot`；定位 A/B 回退成因；完善设计器的烘焙/打包。
+
+完整待办见 [TODO](TODO.md)。
 
 ## 许可
 

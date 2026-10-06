@@ -3,6 +3,19 @@
 Status as of 2026-10-05. Hardware items are the user's to test; the agent does
 not touch the device unless the user explicitly authorizes it.
 
+## Devices / portability
+
+X-Boot is a portable multi-OS second-stage bootloader, not an OP8-only
+bootloader. It currently targets OnePlus 8 (SM8250) and will grow to more
+devices.
+
+- [x] OnePlus 8 / SM8250 (instantnoodle): menu, USB console, Linux/Android
+      handoff, 55/55 dual boot — hardware validated.
+- [ ] **NX569J — next target device.** Bring up the portability path: framebuffer,
+      input, boot payload handoff and a `configs/` packaging profile.
+- [ ] Generalize so a new device only implements display/input/payload adapters
+      and reuses the canvas menu + design tool (see `docs/MENU_RENDERING.md`).
+
 ## Menu / UI
 - [ ] Countdown / transition / result pages still compute their layout with
       `xb_menu_layout(c, 6)`, while the menu now has 7–9 entries. On tall
