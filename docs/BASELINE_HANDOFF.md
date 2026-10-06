@@ -69,7 +69,7 @@ and `booti`-hands off from RAM. Image is ~58 MB (experimental) / 96 MiB
    (96 MiB, AVB footer).
 4. Device in vendor bootloader, then `fastboot -s <serial> flash boot_a|boot_b`.
    Guarded wrapper: `scripts/install_boot_entry.py --manifest … --apply`
-   (boot_a only). The device serial used so far is `<serial>`.
+   (boot_a only). The device serial is read from `OP8_SERIAL` or auto-detected.
 
 Device operations require the user's explicit authorization; do not run
 adb/fastboot/flashing/reboots otherwise.

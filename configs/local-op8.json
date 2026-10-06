@@ -28,7 +28,7 @@
       "sha256": "0375b50bf24d22701249267d2b4a7682995414569084983f02522e8ebf2e7e29"
     },
     "dtbo": {
-      "path": "../device-work/20260930-<serial>/stock-images/dtbo.img",
+      "path": "../device-work/20260930-device/stock-images/dtbo.img",
       "sha256": "b80d64ff92b4e80c0efccdfcb0f46515d5b05a6f6b848bf71189d02cba3f34e0"
     }
   }

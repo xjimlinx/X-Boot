@@ -17,7 +17,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-SERIAL = '<serial>'
+from op8_device import serial as _device_serial
+SERIAL = _device_serial()
 
 
 def sha(path):

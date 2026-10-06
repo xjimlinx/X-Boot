@@ -1,6 +1,6 @@
 # XeinOS + Linux 双系统分区规划
 
-日期：2026-10-04。对象：当前主板 `<serial>`，OnePlus 8 / IN2010。
+日期：2026-10-04。对象：当前主板 `<device-serial>`，OnePlus 8 / IN2010。
 状态：初始设计草案；初次规划阶段没有修改 GPT、缩小 userdata 或安装 Linux 根文件系统。
 恢复 XeinOS 六个已核对镜像是另一项已授权操作，不代表授权重新分区。
 

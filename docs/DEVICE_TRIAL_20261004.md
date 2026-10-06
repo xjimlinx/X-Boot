@@ -11,7 +11,7 @@
 unlocked=yes。核对 F74 容器及 FIT、控制 DTB 的 SHA-256 后，执行：
 
 ```sh
-fastboot -s <serial> boot artifacts/op8-f74/xboot-op8-experimental.img
+fastboot -s <device-serial> boot artifacts/op8-f74/xboot-op8-experimental.img
 ```
 
 发送 43,552 KiB，Sending 与 Booting 均返回 OKAY（约 1.25 秒）。没有刷写任何

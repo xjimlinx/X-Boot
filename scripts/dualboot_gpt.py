@@ -6,6 +6,7 @@ This module never accesses a device. All offsets are 4096-byte logical LBAs.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import uuid
@@ -109,7 +110,7 @@ def prepare_half(primary, backup, backup_lba, linux_uuid):
     a, l = np['entries'][-2:]
     if abs(a['bytes'] - l['bytes']) > 1048576:
         raise ValueError('50/50 geometry exceeds alignment tolerance')
-    plan = dict(serial='<serial>', logical_sector_bytes=SECTOR,
+    plan = dict(serial=os.environ.get('OP8_SERIAL', ''), logical_sector_bytes=SECTOR,
                 disk_bytes=(p['backup_lba'] + 1) * SECTOR,
                 backup_region_lba=backup_lba, old_userdata=old,
                 userdata=a, linux_root=l, preserved_other_entries=22,

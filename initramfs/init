@@ -30,7 +30,7 @@ usb_setup() {
     echo 0x0525 >"$g/idVendor" || return 1
     echo 0xa4a7 >"$g/idProduct" || return 1
     echo 0x0200 >"$g/bcdUSB" || return 1
-    echo <serial> >"$g/strings/0x409/serialnumber" || return 1
+    echo X-BOOT >"$g/strings/0x409/serialnumber" || return 1
     echo X-Boot >"$g/strings/0x409/manufacturer" || return 1
     echo 'X-Boot Arch Linux ARM' >"$g/strings/0x409/product" || return 1
     echo 'CDC ACM console and NCM network' >"$g/configs/c.1/strings/0x409/configuration" || return 1

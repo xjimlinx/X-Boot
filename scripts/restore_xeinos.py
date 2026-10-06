@@ -8,6 +8,8 @@ import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+from op8_device import serial as _device_serial
+SERIAL = _device_serial()
 TARGETS = ("super", "boot_a", "dtbo_a", "recovery_a", "vbmeta_system_a", "vbmeta_a")
 
 
@@ -19,7 +21,7 @@ def main():
     assert tuple(p["partition"] for p in plan["partitions"]) == TARGETS
     assert all(p["verified_now"] and Path(p["path"]).stat().st_size == p["bytes"]
                for p in plan["partitions"])
-    commands = [["fastboot", "-s", "<serial>", "flash", p["partition"], p["path"]]
+    commands = [["fastboot", "-s", SERIAL, "flash", p["partition"], p["path"]]
                 for p in plan["partitions"]]
     if not args.apply:
         print(json.dumps({"commands": commands, "erases": [], "automatic_reboot": False}, indent=2))
@@ -30,7 +32,7 @@ def main():
               "success": False, "steps": [], "userdata_erased": False,
               "persist_modified": False, "automatic_reboot": False}
     def var(key):
-        r = subprocess.run(["fastboot", "-s", "<serial>", "getvar", key],
+        r = subprocess.run(["fastboot", "-s", SERIAL, "getvar", key],
                            capture_output=True, text=True, timeout=5)
         m = re.search(re.escape(key) + r":\s*(\S+)", r.stdout + r.stderr)
         if r.returncode or not m:
