@@ -18,6 +18,10 @@
 #define MET(field, def) ((c)->theme && (c)->theme->field > 0 ? \
 	(c)->theme->field : (int)(def))
 
+/* Runtime status line (e.g. A/B slot) supplied by the platform adapter. */
+static const char *xb_status_text;
+void xb_canvas_set_status(const char *text) { xb_status_text = text; }
+
 #include "xboot_menu_font.h"
 
 static int bytes(const struct xb_canvas *c)
@@ -353,10 +357,18 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 		{7,9,11,12},{11,12,7,15},{14,16,18,16} };
 	static const signed char exit[][4] = {
 		{13,4,4,4},{4,4,4,20},{4,20,13,20},{10,12,22,12},{18,8,22,12},{22,12,18,16} };
-	/* Fastboot placeholder: a lightning bolt in the same 24-unit box. */
+	/* Fastboot: a lightning bolt in the same 24-unit box. */
 	static const signed char fastboot[][4] = {
 		{13,3,7,14},{7,14,12,13},{12,13,9,21},{9,21,17,11},
 		{17,11,12,12},{12,12,13,3} };
+	/* Reboot: an open ring with an arrowhead at the gap. */
+	static const signed char reboot[][4] = {
+		{16,9,18,13},{18,13,16,17},{16,17,12,19},{12,19,8,17},{8,17,6,13},{6,13,8,9},
+		{16,9,12,5},{16,9,19,6} };
+	/* Shutdown: the power symbol, the same open ring with a top bar. */
+	static const signed char shutdown[][4] = {
+		{16,9,18,13},{18,13,16,17},{16,17,12,19},{12,19,8,17},{8,17,6,13},{6,13,8,9},
+		{12,4,12,12} };
 	const signed char (*segments)[4];
 	int n, weight, x, y;
 	if (!xb_canvas_valid(c) || size < 6 || size > 1024) return;
@@ -370,6 +382,8 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 	case XB_ROLE_SYSTEMS: segments = systems; n = sizeof(systems) / 4; break;
 	case XB_ROLE_EXIT: segments = exit; n = sizeof(exit) / 4; break;
 	case XB_ROLE_FASTBOOT: segments = fastboot; n = sizeof(fastboot) / 4; break;
+	case XB_ROLE_REBOOT: segments = reboot; n = sizeof(reboot) / 4; break;
+	case XB_ROLE_SHUTDOWN: segments = shutdown; n = sizeof(shutdown) / 4; break;
 	default: segments = console; n = sizeof(console) / 4; break;
 	}
 	for (int i = 0; i < n; i++)
@@ -383,6 +397,8 @@ enum xb_menu_role xb_menu_entry_role(int index, int count)
 	if (index == count - 1) return XB_ROLE_EXIT;
 	if (index <= 4) return (enum xb_menu_role)index;
 	if (index == 5) return XB_ROLE_FASTBOOT;
+	if (index == 6) return XB_ROLE_REBOOT;
+	if (index == 7) return XB_ROLE_SHUTDOWN;
 	return XB_ROLE_GENERIC;
 }
 
@@ -428,7 +444,7 @@ static int layout_overridden(const struct xb_canvas *c)
 	int i;
 	if (!c->theme) return 0;
 	if (c->theme->gap > 0) return 1;
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < XB_MAX_ENTRIES; i++)
 		if (c->theme->heights[i] > 0) return 1;
 	return 0;
 }
@@ -447,12 +463,12 @@ struct xb_menu_layout xb_menu_layout(const struct xb_canvas *c, int count)
 	l.main_h = XB_ENTRY_H * l.unit;
 	l.gap = 3 * l.unit;
 	l.tool_h = XB_ENTRY_H * l.unit;
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < XB_MAX_ENTRIES; i++)
 		l.heights[i] = XB_ENTRY_H * l.unit;
 	if (count > 4) l.heights[count - 1] = 5 * l.unit;
 	if (c->theme) {
 		if (c->theme->gap > 0) l.gap = c->theme->gap * l.unit;
-		for (i = 0; i < 8; i++)
+		for (i = 0; i < XB_MAX_ENTRIES; i++)
 			if (c->theme->heights[i] > 0)
 				l.heights[i] = c->theme->heights[i] * l.unit;
 	}
@@ -537,6 +553,9 @@ void xb_canvas_frame(struct xb_canvas *c, int active, int count)
 		hdr[n] = 0;
 		themed_center(c, XB_TX_HEADER, l.top, hdr, u / 5 + 1, MUTED, u / 3 + 1);
 	}
+	if (xb_status_text && xb_status_text[0])
+		themed_center(c, XB_TX_HEADER, l.top + 4 * u, xb_status_text,
+			      u / 6 + 1, ORANGE, u / 4);
 	/* Bottom key/USB hints were removed by request; only the exit row and the
 	 * auto-boot countdown share the footer. */
 }
@@ -557,6 +576,8 @@ static void default_label(enum xb_menu_role role, const char **name, const char 
 	if (role == XB_ROLE_CONSOLE) *name = "RESCUE CONSOLE";
 	if (role == XB_ROLE_EXIT) *name = "RETURN TO CONSOLE";
 	if (role == XB_ROLE_FASTBOOT) *name = "FASTBOOT";
+	if (role == XB_ROLE_REBOOT) *name = "REBOOT";
+	if (role == XB_ROLE_SHUTDOWN) *name = "SHUTDOWN";
 }
 
 void xb_canvas_entry_role(struct xb_canvas *c, int index, const char *title,

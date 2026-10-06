@@ -3,9 +3,44 @@
 #include <env.h>
 #include <malloc.h>
 #include <video.h>
+#include <asm/global_data.h>
+#include <linux/libfdt.h>
 #include <linux/string.h>
 #include "xboot_menu.h"
 #include "xboot_menu_canvas.h"
+
+DECLARE_GLOBAL_DATA_PTR;
+
+/* Show the A/B slot and unlock state the ABL put in /chosen bootargs. */
+static const char *slot_status(void)
+{
+	static char buf[96];
+	const char *args = NULL;
+	const char *slot = NULL, *state = NULL;
+	int chosen = fdt_path_offset(gd->fdt_blob, "/chosen");
+	int n;
+
+	if (chosen >= 0) {
+		int len;
+		const void *p = fdt_getprop(gd->fdt_blob, chosen, "bootargs", &len);
+		if (p) args = p;
+	}
+	if (args) {
+		const char *t = args;
+		while (t && *t) {
+			if (!strncmp(t, "androidboot.slot_suffix=", 24))
+				slot = t + 24;
+			else if (!strncmp(t, "androidboot.verifiedbootstate=", 30))
+				state = t + 30;
+			t = strchr(t, ' ');
+			if (t) t++;
+		}
+	}
+	n = snprintf(buf, sizeof(buf), "SLOT %s  STATE %s",
+		     slot ? slot : "?", state ? state : "?");
+	buf[n] = 0;
+	return buf;
+}
 
 #if CONFIG_IS_ENABLED(VIDEO)
 static struct udevice *display;
@@ -74,7 +109,7 @@ void xb_menu_begin(int count)
 	char *out, *err;
 	const char *vout, *verr;
 
-	if (drawing || count < 2 || count > 8 ||
+	if (drawing || count < 2 || count > XB_MAX_ENTRIES ||
 	    env_get_yesno("xboot_graphics") == 0 ||
 	    uclass_first_device_err(UCLASS_VIDEO, &display)) return;
 	priv = dev_get_uclass_priv(display);
@@ -117,6 +152,7 @@ void xb_menu_begin(int count)
 	} else {
 		drawing = true; remaining = -2; previous = -1;
 		entry_count = count; frame_ready = false;
+		xb_canvas_set_status(slot_status());
 	}
 	free(out); free(err);
 }

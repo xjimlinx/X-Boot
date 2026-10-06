@@ -18,9 +18,10 @@ OP8 输出禁用 fastboot 刷写、DFU、USB 大容量存储、持久环境和 E
 `mode-bootloader = 0x2`）对 PMIC PON 的 `SOFT_RB_SPARE`（PON base `0x800`+`0x8f`，
 `bits[7:1]`）做一次读改写，再热复位。ABL 随后的启动模式由该 PON 暂存位决定，与
 Linux `reboot bootloader` 的机制相同。这只写一个 PMIC 寄存器，**不写分区、不改
-A/B 元数据、不碰持久存储**。该行为未在真机验证：若原厂 ABL 不采用该编码，最坏
-只是普通重启回 X-Boot。X-Boot 自带 fastboot gadget（`CONFIG_USB_FUNCTION_FASTBOOT`）
-仍未启用。
+A/B 元数据、不碰持久存储**。真机验证（2026-10-05）：固化后选择 Fastboot 项**未能进入
+原厂 fastboot**，即本机原厂 ABL 未采用该 PON 编码，`xboot fastboot` 当前不可用、标记
+未解决（无法区分是 PON 写入未执行还是 ABL 不认该编码）。最坏情况只是普通重启回 X-Boot，
+未写任何分区。X-Boot 自带 fastboot gadget（`CONFIG_USB_FUNCTION_FASTBOOT`）仍未启用。
 保留 UFS 驱动作为底座能力，但当前 X-Boot 从内存 FIT 引导，不主动扫描磁盘。
 没有实现文件系统安装器、切槽、更新器或分区操作。
 

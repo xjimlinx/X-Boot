@@ -60,6 +60,7 @@ def state_args(state):
         "seconds=%d" % int(state.get("seconds", 15)),
         "success=%d" % (1 if state.get("success", True) else 0),
         "title=%s" % (state.get("rtitle", "") if mode == "result" else state.get("title", "")),
+        "status=%s" % state.get("status", ""),
         "line1=%s" % state.get("line1", ""),
         "line2=%s" % state.get("line2", ""),
     ]
@@ -294,7 +295,7 @@ const THEME_SPEC = {
   status_bad:{ label:'失败色', kind:'color', def:'#f52c3e' },
 };
 const ROLES = ['XeinOS 圆环', 'Arch A', '校验盾', '列表', '控制台',
-  '退出箭头', 'Fastboot 闪电', '通用'];
+  '退出箭头', 'Fastboot 闪电', '重启环', '关机', '通用'];
 const DEFAULT_ENTRIES = [
   { name:'ANDROID', sub:'XEINOS - OCTOBER ZWEI', role:0, h:0 },
   { name:'LINUX', sub:'ARCH LINUX ARM', role:1, h:0 },
@@ -302,6 +303,8 @@ const DEFAULT_ENTRIES = [
   { name:'AVAILABLE SYSTEMS', sub:'', role:3, h:0 },
   { name:'RESCUE CONSOLE', sub:'', role:4, h:0 },
   { name:'FASTBOOT', sub:'', role:6, h:0 },
+  { name:'REBOOT', sub:'', role:7, h:0 },
+  { name:'SHUTDOWN', sub:'', role:8, h:0 },
   { name:'0 OR ESC - RETURN TO CONSOLE', sub:'', role:5, h:0 },
 ];
 
@@ -311,7 +314,7 @@ function makeState() {
   const show = {};
   for (const k in SHOW_LABEL) show[k] = 1;
   return { mode:'menu', width:540, height:1200, active:0, countdown:true, seconds:15,
-    success:true, title:'1. Android', rtitle:'BOOT INFORMATION',
+    success:true, title:'1. Android', rtitle:'BOOT INFORMATION', status:'',
     line1:'Android: XeinOS', line2:'Linux: Arch Linux ARM',
     gap:0, entries: DEFAULT_ENTRIES.map(e => ({ ...e })), text, show, theme:{}, str:{} };
 }
@@ -453,9 +456,11 @@ function canvasInspector() {
     <div class="field"><label>宽</label><input type="number" min="320" max="1080" value="${state.width}" data-bind="width"></div>
     <div class="field"><label>高</label><input type="number" min="480" max="2400" value="${state.height}" data-bind="height"></div>
   </div>`;
+  h += `<div class="field"><label>状态行（运行时，如 SLOT _a  STATE orange）</label>
+    <input type="text" data-bind="status" value="${esc(state.status)}"></div>`;
   if (state.mode === 'menu') {
     h += `<div class="field"><label class="row">条目数 <span class="val">${state.entries.length}</span></label>
-      <input type="range" min="2" max="8" id="countRange" value="${state.entries.length}"></div>`;
+      <input type="range" min="2" max="10" id="countRange" value="${state.entries.length}"></div>`;
     h += `<div class="field"><label class="row">条目间距 <span class="val" id="gapVal">${state.gap || '默认'}</span></label>
       <input type="range" min="0" max="20" value="${state.gap}" data-bind="gap"></div>`;
     h += `<div class="check"><input type="checkbox" data-bind="countdown" ${state.countdown ? 'checked' : ''}> 自动启动倒计时</div>`;
@@ -560,7 +565,7 @@ function refreshLabels(changed) {
   else if (changed === 'seconds') set('secVal', state.seconds);
 }
 function setCount(n) {
-  n = Math.max(2, Math.min(8, n));
+  n = Math.max(2, Math.min(10, n));
   while (state.entries.length < n) {
     const i = state.entries.length;
     state.entries.push({ name:'ITEM ' + (i + 1), sub:'', role:6, h:0 });

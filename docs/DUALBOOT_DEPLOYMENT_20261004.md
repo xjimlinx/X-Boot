@@ -1,5 +1,43 @@
 # 2026-10-04 五五双系统部署记录
 
+## 2026-10-05 更新：Fastboot 菜单项真机结果（未通过）
+
+- 本轮按用户授权固化 boot_a：镜像 `artifacts/op8-dualboot-lpi-cd3-persistent/boot_a.img`，
+  sha256 `ca3f521f9d241898f502985b75a2302f6d83e1a21b5860584777c3072afa3dbb`，
+  profile `configs/local-op8-dualboot-lpi-candidate.json`（五五开，`linux_root_configured:true`），
+  只写 boot_a、未重启、未写 persist/recovery/userdata/vbmeta。
+  记录 `artifacts/device-trial-20261004/boot-entry-190038/result.json`（`success:true`）。
+- 该镜像倒计时为 3 秒（`src/xboot.env` 的 `xboot_menu_delay=3`），并含统一高度、X-BOOT
+  品牌、第 7 项 Fastboot。菜单其余项的启动行为未在本轮重新验证。
+- **用户报告：选择 Fastboot 菜单项后无法进入 fastboot mode（原厂 ABL 未进入 fastboot）。**
+  即 `xboot fastboot` 的 PMIC PON reboot-mode 路径在本机未生效。无法从本次判断是 PON 寄存器
+  写入未执行，还是原厂 ABL 不采用该编码；该项**当前不可用，标记为未解决**。没有发生分区写入。
+- 回滚镜像保留：`AOSP-OP8/out/xeinos-stock-calibration-20261004/current-backup/boot_a.img`
+  （sha256 `0375b50bf24d22701249267d2b4a7682995414569084983f02522e8ebf2e7e29`）。
+- 现象：重启后又回到旧 X-Boot。原因是 A/B 回退——本项目屏蔽 `op8-mark-slot-successful`，
+  slot 一直不标记 successful，ABL 重试耗尽后启动另一槽，而旧版一直留在 boot_b（仓库历次
+  固化只写 boot_a，从未动 boot_b）。boot_b 备份 sha256
+  `190b64cfd641e93d9c6402d5a2de58613a0b4f222656c8eef6384ed49f1d61d7`（96 MiB，`ANDROID!`）。
+- 处理（用户授权）：把同一新版镜像写入 **boot_b 并重刷 boot_a**，再 `set_active a`。
+  写入后 `current-slot=a`、两槽 `unbootable=no`、`retry-count=7`、`successful=no`。
+  只写 boot_a/boot_b，未写 persist/recovery/userdata/vbmeta，未重启。
+  记录 `artifacts/device-trial-20261004/boot-both-211803/`。此后无论 ABL 落哪个槽都是新菜单。
+  注意：FIT 的 Android 负载按槽 a 构建，若 ABL 落在 b，Android 入口可能因槽不一致拒绝，
+  Linux 不受影响；如需从 b 起 Android 需另做 b 槽负载。
+- 追加：菜单新增 `Reboot`/`Shutdown`（`xboot reboot`、`xboot shutdown`），项数上限提到 10。
+  重新打包并**再刷两槽**：source sha `07b64770…`、persistent `49395622…`，
+  记录 `artifacts/device-trial-20261004/boot-both-rs-212933/`。只写 boot_a/boot_b，
+  未写 persist/recovery/userdata/vbmeta，未重启。Reboot/Shutdown 未真机验证。
+- 真机结果（rs3/rs4 之后）：**Reboot 可用、Shutdown 可用**（直写 `qcom,pshold`=0 掉电）；
+  **Fastboot 项仍失败**——先写 `misc` 的 BCB `bootonce-bootloader`（原厂 `reboot bootloader`
+  用同机制）再复位，仍未进原厂 fastboot；屏上未报 scsi/misc 错误，说明 UFS/SCSI BCB 写入
+  在 X-Boot 侧未成功或 ABL 未采用。`xboot fastboot` 仍标记未解决。
+- 另：手工 `fastboot flash misc`（置槽 a `successful=1`）后，`getvar slot-successful:a`
+  仍为 `no`，说明该 ABL 的 A/B 元数据位置/格式与 AOSP `libboot_control`（`misc` 偏移
+  `0x800`）不一致，或被重初始化；“防回退”硬保证未成立。
+- rs4 镜像 `artifacts/op8-dualboot-lpi-rs4-persistent/boot_a.img`（sha `452effb5…`）已刷两槽，
+  记录 `artifacts/device-trial-20261004/boot-both-rs4-003512/`。
+
 ## 当前实测状态（2026-10-04 16:38 更新）
 
 - boot_a 当前是保留菜单、局部重绘、USB 控制台的原已验证 U-Boot，加上修复 LPI 音频时钟 deferred probe 的 Android 内核。96 MiB 镜像：`artifacts/op8-android-lpi-persistent/boot_a.img`，SHA256 `5ce60482cda981737ac56db49bca91c336498c04db9610c08450849c52c94664`；运行 GNU Build ID `9ab44be7bc8cd3dc2afad8ee6b9a1740a8126d84` 已从真机 notes 核对。

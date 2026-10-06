@@ -12,7 +12,7 @@
 #include <string.h>
 #include "xboot_menu_canvas.h"
 
-#define MAXE 8
+#define MAXE XB_MAX_ENTRIES
 
 struct entry {
 	char name[96], sub[96];
@@ -24,6 +24,7 @@ struct options {
 	int width, height, active, count, seconds, success, countdown;
 	int gap, regions;
 	char mode[16], title[96], line1[96], line2[96], out[256];
+	char status[96];
 	struct entry entries[MAXE];
 	struct xb_menu_theme theme;
 	char strings[XB_STR_COUNT][160];
@@ -43,7 +44,7 @@ static const char *const text_ids[XB_TX_COUNT] = {
 
 static const char *const role_names[] = {
 	"xeinos", "arch", "verify", "systems", "console", "exit", "fastboot",
-	"generic"
+	"reboot", "shutdown", "generic"
 };
 
 static const char *const show_names[] = {
@@ -97,7 +98,7 @@ static int parse_role(const char *v)
 {
 	int i;
 
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < 10; i++)
 		if (!strcmp(v, role_names[i])) return i;
 	return atoi(v);
 }
@@ -212,6 +213,7 @@ static void set_option(struct options *o, const char *key, const char *v)
 	else if (!strcmp(key, "line1")) copy(o->line1, sizeof(o->line1), v);
 	else if (!strcmp(key, "line2")) copy(o->line2, sizeof(o->line2), v);
 	else if (!strcmp(key, "out")) copy(o->out, sizeof(o->out), v);
+	else if (!strcmp(key, "status")) copy(o->status, sizeof(o->status), v);
 }
 
 static int load_config(struct options *o, const char *path)
@@ -360,7 +362,7 @@ static void usage(const char *prog)
 		"usage: %s [config=FILE] [key=value ...]\n"
 		"  width=W height=H mode=menu|transition|result|regions\n"
 		"  active=N count=N seconds=N countdown=0|1 success=0|1 gap=N\n"
-		"  title=S line1=S line2=S out=FILE.bmp|FILE.ppm|-\n"
+		"  title=S line1=S line2=S status=S out=FILE.bmp|FILE.ppm|-\n"
 		"  entry.N.name=S entry.N.sub=S entry.N.role=NAME|0-6 entry.N.h=N\n"
 		"  text.ID.scale=PCT text.ID.tracking=N text.ID.bold=-1|0|1 text.ID.rgb=0xRRGGBB\n"
 		"  show.glow|logo|brand|header|hint|card|subtitle|label|icon|arrow=-1|0|1\n"
@@ -409,6 +411,7 @@ int main(int argc, char **argv)
 	c.stride = (size_t)o.width * 4;
 	c.size = c.stride * (size_t)o.height;
 	apply_theme(&o, &c);
+	xb_canvas_set_status(o.status[0] ? o.status : NULL);
 	if (o.regions) { print_regions(&o); return 0; }
 
 	c.pixels = calloc(1, c.size);

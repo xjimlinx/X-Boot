@@ -36,11 +36,14 @@ struct xb_text_style {
 	unsigned int rgb;	/* 0 = default colour */
 };
 
+/* Maximum menu entries (including the bottom exit row). */
+#define XB_MAX_ENTRIES 10
+
 /* Optional presentation overrides. A NULL theme is bit-for-bit firmware.
  * Colour fields are 0 = default; metric fields are <=0 = default. */
 struct xb_menu_theme {
 	int gap;		/* inter-entry gap in units, 0 = default */
-	int heights[8];		/* per-entry height in units, 0 = default */
+	int heights[XB_MAX_ENTRIES];	/* per-entry height in units, 0 = default */
 	int show_glow, show_logo, show_brand, show_header, show_hint;
 	int show_card, show_subtitle, show_icon, show_arrow, show_label;
 	struct xb_text_style text[XB_TX_COUNT];
@@ -76,18 +79,19 @@ struct xb_canvas {
 };
 struct xb_menu_layout {
 	int unit, left, width, top, main_h, gap, tool_h;
-	int heights[8];
+	int heights[XB_MAX_ENTRIES];
 };
 struct xb_region { int x, y, width, height; };
 /* Semantic IDs stay independent of translated labels and platform commands. */
 enum xb_menu_role { XB_ROLE_XEINOS, XB_ROLE_ARCH, XB_ROLE_VERIFY,
 	XB_ROLE_SYSTEMS, XB_ROLE_CONSOLE, XB_ROLE_EXIT, XB_ROLE_FASTBOOT,
-	XB_ROLE_GENERIC };
+	XB_ROLE_REBOOT, XB_ROLE_SHUTDOWN, XB_ROLE_GENERIC };
 
 int xb_canvas_valid(const struct xb_canvas *c);
 struct xb_menu_layout xb_menu_layout(const struct xb_canvas *c, int count);
 struct xb_region xb_canvas_entry_region(const struct xb_canvas *c, int index, int count);
 struct xb_region xb_canvas_countdown_region(const struct xb_canvas *c);
+void xb_canvas_set_status(const char *text);
 void xb_canvas_frame(struct xb_canvas *c, int active, int count);
 void xb_canvas_entry(struct xb_canvas *c, int index, const char *title,
 		     int active, int count);
