@@ -32,7 +32,10 @@ not touch the device unless the user explicitly authorizes it.
 ## Dual boot / A/B
 - [ ] Masked `op8-mark-slot-successful`: a slot is never marked successful, so
       the ABL retry count drains and it can switch slots (revert to old).
-      Workaround: flash the same image to **both** boot_a and boot_b.
+      **However** the observed revert was never isolated from other agents
+      flashing the `boot` partition at the same time; the cause is undetermined.
+      Workaround: flash the same image to **both** boot_a and boot_b, and avoid
+      concurrent flashing when testing.
 - [ ] Manual `fastboot flash misc` writing AOSP `bootloader_control` (slot a
       `successful=1`, `misc` offset `0x800`, CRC32) did **not** stick:
       `getvar slot-successful:a` stayed `no`. So the stock ABL's A/B metadata

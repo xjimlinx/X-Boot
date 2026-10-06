@@ -14,9 +14,10 @@
   写入未执行，还是原厂 ABL 不采用该编码；该项**当前不可用，标记为未解决**。没有发生分区写入。
 - 回滚镜像保留：`AOSP-OP8/out/xeinos-stock-calibration-20261004/current-backup/boot_a.img`
   （sha256 `0375b50bf24d22701249267d2b4a7682995414569084983f02522e8ebf2e7e29`）。
-- 现象：重启后又回到旧 X-Boot。原因是 A/B 回退——本项目屏蔽 `op8-mark-slot-successful`，
-  slot 一直不标记 successful，ABL 重试耗尽后启动另一槽，而旧版一直留在 boot_b（仓库历次
-  固化只写 boot_a，从未动 boot_b）。boot_b 备份 sha256
+- 现象：重启后又回到旧 X-Boot。**原因未完全确定。** 可能是本项目屏蔽
+  `op8-mark-slot-successful` 导致 A/B 重试耗尽后切到另一槽（旧版留在 boot_b，仓库历次
+  固化只写 boot_a、从未动 boot_b）；**也可能**是其它 agent 在此期间并发刷写了 `boot`
+  镜像/槽，把当前镜像覆盖回旧版。两者当时无法区分，未做隔离验证。boot_b 备份 sha256
   `190b64cfd641e93d9c6402d5a2de58613a0b4f222656c8eef6384ed49f1d61d7`（96 MiB，`ANDROID!`）。
 - 处理（用户授权）：把同一新版镜像写入 **boot_b 并重刷 boot_a**，再 `set_active a`。
   写入后 `current-slot=a`、两槽 `unbootable=no`、`retry-count=7`、`successful=no`。

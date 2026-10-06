@@ -19,4 +19,8 @@ Please, until the user says otherwise:
   entries that the flash is using, to avoid races.
 - Treat boot-slot state and A/B metadata as **unstable** right now.
 
+Note: the earlier "reboot fell back to old X-Boot" observations are **not
+conclusively A/B fallback** — concurrent flashing of the `boot` partition by
+another agent could equally explain them, so avoid assuming either cause.
+
 For the target state and known failures, read `docs/BASELINE_HANDOFF.md`.
