@@ -49,6 +49,9 @@ and `booti`-hands off from RAM. Image is ~58 MB (experimental) / 96 MiB
 
 - The project masks `op8-mark-slot-successful`, so the active slot is never
   marked successful and the ABL retry count can switch slots (revert to old).
+  **Caveat:** the observed "revert to old X-Boot" was not isolated — another
+  agent flashing the `boot` partition at the same time could equally explain it.
+  Do not treat the A/B explanation as proven.
 - Workaround in use: flash the same image to **both** `boot_a` and `boot_b`.
 - A manual `fastboot flash misc` writing the AOSP `bootloader_control`
   (slot a `successful=1`, misc offset `0x800`, CRC32) did **not** stick
