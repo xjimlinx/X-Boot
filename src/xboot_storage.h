@@ -13,12 +13,14 @@ struct xb_storage_image {
 
 #if CONFIG_IS_ENABLED(XBOOT_STORAGE)
 int xb_storage_load(const char *uuid, const char *role,
+		    const char *label, const char *path,
 		    struct xb_storage_image *image);
 int xb_storage_close(void);
 bool xb_storage_safe(void);
 void xb_storage_release(struct xb_storage_image *image);
 #else
 static inline int xb_storage_load(const char *uuid, const char *role,
+				 const char *label, const char *path,
 				 struct xb_storage_image *image)
 {
 	return -ENOSYS;

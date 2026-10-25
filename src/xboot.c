@@ -486,7 +486,7 @@ static int xb_store_entry(const void *fallback, const char *name,
 			  struct xb_storage_image *image)
 {
 	struct xb_entry baseline, entry;
-	const char *uuid, *target;
+	const char *uuid, *target, *label, *path;
 	char args[XB_ARGS];
 	int stores, node, configs, count = 0, child, ret, close_ret;
 
@@ -502,11 +502,16 @@ static int xb_store_entry(const void *fallback, const char *name,
 	if (node < 0)
 		return -EINVAL;
 	uuid = xb_string(fallback, node, "partuuid");
+	label = xb_string(fallback, node, "partition-label");
+	path = xb_string(fallback, node, "path");
 	if (!uuid || xb_entry(fallback, name, &baseline))
+		return -EINVAL;
+	if ((fdt_getprop(fallback, node, "path", NULL) && !path) ||
+	    (fdt_getprop(fallback, node, "partition-label", NULL) && !label))
 		return -EINVAL;
 	/* Establish the accepted platform carveouts before any storage DMA. */
 	boot_fdt_add_mem_rsv_regions((void *)baseline.fdt);
-	ret = xb_storage_load(uuid, name, image);
+	ret = xb_storage_load(uuid, name, label, path, image);
 	close_ret = xb_storage_close();
 	if (close_ret)
 		return close_ret; /* retain buffers if DMA may still reference them */
@@ -1033,19 +1038,17 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 		puts("X-Boot: discovered ABL boot bundle\n");
 		return CMD_RET_SUCCESS;
 	}
-	if (argc < 2 || argc > 3)
-		return CMD_RET_USAGE;
-	if (strcmp(argv[1], "check") && strcmp(argv[1], "list") &&
-	    strcmp(argv[1], "boot") && strcmp(argv[1], "store-check"))
-		return CMD_RET_USAGE;
-	if (((!strcmp(argv[1], "boot") || !strcmp(argv[1], "store-check")) && (argc != 3 ||
-	    (strcmp(argv[2], "linux") && strcmp(argv[2], "android")))) ||
-	    (strcmp(argv[1], "boot") && strcmp(argv[1], "store-check") && argc != 2))
+	if (!((argc == 2 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "list"))) ||
+	      (argc == 3 && (!strcmp(argv[1], "boot") || !strcmp(argv[1], "boot-embedded") ||
+			     !strcmp(argv[1], "store-check")) &&
+	       (!strcmp(argv[2], "linux") || !strcmp(argv[2], "android")))))
 		return CMD_RET_USAGE;
 	if (xb_bundle(&fit, &size))
 		return CMD_RET_FAILURE;
 	if (!strcmp(argv[1], "boot"))
 		return xb_boot_selected(fit, argv[2], false);
+	if (!strcmp(argv[1], "boot-embedded"))
+		return xb_boot(fit, argv[2]);
 	if (!strcmp(argv[1], "store-check"))
 		return xb_boot_selected(fit, argv[2], true);
 	return xb_check_entries(fit, states);
@@ -1062,4 +1065,5 @@ U_BOOT_CMD(xboot, 3, 0, do_xboot, "X-Boot Linux / Android boot manager",
 	   "xboot usb-stop | usb-resume - debug USB ownership without booting\n"
 	   "xboot list | check - validate bounded boot bundle\n"
 	   "xboot store-check linux | android - read and verify a bound independent store\n"
+	   "xboot boot-embedded linux | android - use embedded rescue without reading stores\n"
 	   "xboot boot linux | android - verify and hand off to an ARM64 kernel");

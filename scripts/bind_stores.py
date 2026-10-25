@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import uuid
+import re
 
 import libfdt
 from repack_xboot import verify_fit, subnodes
@@ -30,11 +31,31 @@ def bind(blob, bindings):
     entries = verify_fit(blob)
     if not bindings or set(bindings) - entries.keys():
         raise ValueError("bind only existing android/linux fallback entries")
-    for value in bindings.values():
-        if not isinstance(value, str) or str(uuid.UUID(value)) != value.lower():
+    normalized, identities, labels = {}, set(), {}
+    for role, value in bindings.items():
+        value = {'partuuid': value} if isinstance(value, str) else dict(value)
+        if set(value) not in ({'partuuid'}, {'partuuid', 'partition-label', 'path'}):
+            raise ValueError('use raw UUID or UUID + partition-label + path')
+        partuuid = value['partuuid']
+        if not isinstance(partuuid, str) or str(uuid.UUID(partuuid)) != partuuid.lower():
             raise ValueError("expected a complete canonical GPT UUID")
-    if len(set(v.lower() for v in bindings.values())) != len(bindings):
-        raise ValueError("OS stores must have distinct UUIDs")
+        value['partuuid'] = partuuid.lower()
+        path = value.get('path')
+        label = value.get('partition-label', 'xboot_' + role)
+        if path is not None:
+            if (not isinstance(path, str) or len(path) >= 256 or not path.startswith('/') or
+                    any(p in ('', '.', '..') or not re.fullmatch(r'[A-Za-z0-9_.-]+', p)
+                        for p in path[1:].split('/'))):
+                raise ValueError('expected a canonical absolute FIT file path')
+            if not isinstance(label, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,31}', label):
+                raise ValueError('expected an explicit bounded GPT partition label')
+        identity = (value['partuuid'], path)
+        if identity in identities:
+            raise ValueError('OS stores must reference distinct images')
+        if value['partuuid'] in labels and labels[value['partuuid']] != label:
+            raise ValueError('one UUID cannot have conflicting partition labels')
+        identities.add(identity); labels[value['partuuid']] = label
+        normalized[role] = value
     tree = libfdt.Fdt(blob)
     if tree.path_offset("/xboot-stores", quiet=(libfdt.NOTFOUND,)) >= 0:
         raise ValueError("selector already has store bindings; preserve and review it")
@@ -42,10 +63,12 @@ def bind(blob, bindings):
               for name in ("images", "configurations")}
     tree.resize(len(blob) + 4096)
     tree.add_subnode(0, "xboot-stores")
-    for role, value in bindings.items():
+    for role, value in normalized.items():
         stores = tree.path_offset("/xboot-stores")
         node = tree.add_subnode(stores, role)
-        tree.setprop_str(node, "partuuid", value.lower())
+        for key, item in value.items():
+            node = tree.path_offset('/xboot-stores/' + role)
+            tree.setprop_str(node, key, item)
     tree.pack()
     output = bytes(tree.as_bytearray())
     if verify_fit(output) != entries or before != {
@@ -60,6 +83,10 @@ def main():
     parser.add_argument("--fit-sha256", required=True)
     parser.add_argument("--android-partuuid")
     parser.add_argument("--linux-partuuid")
+    parser.add_argument("--android-path")
+    parser.add_argument("--android-partition-label")
+    parser.add_argument("--linux-path")
+    parser.add_argument("--linux-partition-label")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     blob = args.fit.read_bytes()
@@ -67,6 +94,12 @@ def main():
         raise ValueError("selector input SHA-256 mismatch")
     bindings = {name: value for name, value in
                 (("android", args.android_partuuid), ("linux", args.linux_partuuid)) if value}
+    for role in ('android', 'linux'):
+        path, label = getattr(args, role + '_path'), getattr(args, role + '_partition_label')
+        if path or label:
+            if role not in bindings or not path or not label:
+                raise ValueError('file binding requires UUID, path and partition label')
+            bindings[role] = {'partuuid': bindings[role], 'partition-label': label, 'path': path}
     result = bind(blob, bindings)
     out = args.out.resolve()
     if not out.is_relative_to(ROOT) or out == ROOT:

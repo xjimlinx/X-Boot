@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* Explicitly bound, read-only raw FIT stores. No filesystem or write API. */
+/* Explicitly bound, read-only raw/file FIT stores. No write API. */
 #include <blk.h>
 #include <dm.h>
 #include <dm/device-internal.h>
 #include <dm/uclass.h>
 #include <dm/uclass-internal.h>
 #include <image.h>
+#include <fs.h>
 #include <lmb.h>
 #include <mapmem.h>
 #include <part.h>
@@ -96,18 +97,17 @@ static int xb_storage_open(void)
 }
 
 /* Full scan detects duplicate UUIDs, including duplicates on the same disk. */
-static int xb_storage_find(const char *uuid, const char *role,
-			   struct blk_desc **found, struct disk_partition *part)
+static int xb_storage_find(const char *uuid, const char *label,
+			   struct blk_desc **found, struct disk_partition *part,
+			   int *partnum)
 {
 	struct udevice *dev;
 	struct blk_desc *desc;
 	struct disk_partition candidate;
-	char label[PART_NAME_LEN];
 	int ret, index, matches = 0;
 	enum uclass_id cls = IS_ENABLED(CONFIG_XBOOT_QEMU_TEST) ?
 		UCLASS_VIRTIO : UCLASS_SCSI;
 
-	snprintf(label, sizeof(label), "xboot_%s", role);
 	for (ret = blk_first_device(cls, &dev); !ret;
 	     ret = blk_next_device(&dev)) {
 		desc = dev_get_uclass_plat(dev);
@@ -129,6 +129,7 @@ static int xb_storage_find(const char *uuid, const char *role,
 			}
 			*found = desc;
 			*part = candidate;
+			*partnum = index;
 		}
 	}
 	if (ret != -ENODEV)
@@ -136,26 +137,77 @@ static int xb_storage_find(const char *uuid, const char *role,
 	return matches == 1 ? 0 : -ENOENT;
 }
 
+static int xb_storage_file(struct blk_desc *desc, int partnum,
+			   const char *path, struct xb_storage_image *image)
+{
+	loff_t size = 0, actual = 0;
+	phys_addr_t addr = SZ_4G;
+	int ret;
+
+	ret = fs_set_blk_dev_with_part(desc, partnum);
+	if (ret)
+		return ret;
+	ret = fs_size(path, &size); /* fs_size closes the filesystem. */
+	fs_close();
+	if (ret || size < sizeof(struct fdt_header) || size > XB_STORAGE_MAX)
+		return ret ? ret : -E2BIG;
+	if (lmb_alloc_mem(LMB_MEM_ALLOC_MAX, SZ_4K, &addr,
+			  ALIGN(size, SZ_4K), LMB_NOOVERWRITE))
+		return -ENOMEM;
+	image->addr = addr;
+	image->size = size;
+	image->allocated = ALIGN(size, SZ_4K);
+	image->fit = map_sysmem(addr, image->allocated);
+	/* Re-select explicitly: FS APIs own their short-lived global context. */
+	ret = fs_set_blk_dev_with_part(desc, partnum);
+	if (!ret)
+		ret = fs_read(path, addr, 0, size, &actual);
+	fs_close();
+	if (ret || actual != size)
+		return ret ? ret : -EIO;
+	if (fdt_check_full(image->fit, size) || fdt_totalsize(image->fit) != size ||
+	    fit_check_format(image->fit, size))
+		return -EINVAL;
+	printf("X-Boot storage: read FIT file %s (%lld bytes)\n", path, size);
+	return 0;
+}
+
 int xb_storage_load(const char *uuid, const char *role,
+		    const char *label, const char *path,
 		    struct xb_storage_image *image)
 {
 	struct blk_desc *desc = NULL;
-	struct disk_partition part;
+	struct disk_partition part = { 0 };
 	unsigned long blocks, size;
 	phys_addr_t addr = SZ_4G;
 	struct fdt_header header;
-	int ret;
+	char raw_label[PART_NAME_LEN];
+	int ret, partnum = 0;
 
 	memset(image, 0, sizeof(*image));
 	if (!xb_storage_uuid(uuid) ||
 	    (strcmp(role, "android") && strcmp(role, "linux")))
 		return -EINVAL;
+	if (path) {
+		if (!xb_storage_path(path) || !label || !*label ||
+		    strnlen(label, PART_NAME_LEN) == PART_NAME_LEN)
+			return -EINVAL;
+	} else {
+		if (label)
+			return -EINVAL;
+		snprintf(raw_label, sizeof(raw_label), "xboot_%s", role);
+		label = raw_label;
+	}
 	ret = xb_storage_open();
 	if (ret)
 		return ret;
-	ret = xb_storage_find(uuid, role, &desc, &part);
+	ret = xb_storage_find(uuid, label, &desc, &part, &partnum);
 	if (ret)
 		return ret;
+	if (!desc || partnum <= 0)
+		return -ENODEV;
+	if (path)
+		return xb_storage_file(desc, partnum, path, image);
 	if (!xb_storage_extent(desc->lba, part.start, part.size,
 			       desc->blksz, sizeof(header), &blocks))
 		return -EINVAL;

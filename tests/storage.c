@@ -51,6 +51,17 @@ static void stop_case(unsigned int fault)
 int main(void)
 {
 	unsigned long n = 0;
+	assert(xb_storage_path("/boot/xboot-store/android.itb"));
+	assert(xb_storage_path("/xboot/linux-1.2_3.itb"));
+	assert(!xb_storage_path(NULL));
+	assert(!xb_storage_path("relative.itb"));
+	assert(!xb_storage_path("/"));
+	assert(!xb_storage_path("/boot/"));
+	assert(!xb_storage_path("/boot//file.itb"));
+	assert(!xb_storage_path("/boot/./file.itb"));
+	assert(!xb_storage_path("/boot/../file.itb"));
+	assert(!xb_storage_path("/boot/file;reset"));
+	assert(!xb_storage_path("/boot/file\n"));
 	assert(xb_storage_uuid("01234567-89ab-CDEF-0123-456789abcdef"));
 	assert(!xb_storage_uuid(NULL));
 	assert(!xb_storage_uuid("01234567-89ab-cdef-0123-456789abcde"));

@@ -7,6 +7,31 @@
 
 #define XB_STORAGE_MAX (96UL * 1024 * 1024)
 
+/* Canonical absolute paths only; neither traversal nor shell interpretation. */
+static inline bool xb_storage_path(const char *s)
+{
+	unsigned int i, start = 1;
+
+	if (!s || s[0] != '/' || !s[1])
+		return false;
+	for (i = 1; i < 256; i++) {
+		char c = s[i];
+
+		if (!c || c == '/') {
+			if (i == start || (i - start == 1 && s[start] == '.') ||
+			    (i - start == 2 && s[start] == '.' && s[start + 1] == '.'))
+				return false;
+			if (!c)
+				return true;
+			start = i + 1;
+		} else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			     (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) {
+			return false;
+		}
+	}
+	return false;
+}
+
 /* Exactly one canonical GPT UUID, never an abbreviation or a path. */
 static inline bool xb_storage_uuid(const char *s)
 {

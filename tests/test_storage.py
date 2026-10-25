@@ -46,6 +46,21 @@ class StorageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             bind(out, values)
 
+    def test_file_bindings_share_partition_but_not_image_path(self):
+        uuid = '11111111-2222-4333-8444-555555555555'
+        values = {role: {'partuuid': uuid, 'partition-label': 'linux_root',
+                         'path': '/boot/xboot-store/' + role + '.itb'}
+                  for role in ('android', 'linux')}
+        output = libfdt.Fdt(bind(fit(), values))
+        for role in values:
+            node = output.path_offset('/xboot-stores/' + role)
+            self.assertEqual(output.getprop(node, 'path').as_str(), values[role]['path'])
+        for path in ('relative', '/', '/boot/../linux.itb', '/boot//linux.itb', '/boot/file;reset'):
+            with self.assertRaises(ValueError):
+                bind(fit(), {'linux': {**values['linux'], 'path': path}})
+        with self.assertRaises(ValueError):
+            bind(fit(), {'android': values['android'], 'linux': values['android']})
+
     def test_native_bounds_and_ufs_quiescence(self):
         registers = (ROOT / "external/u-boot/drivers/ufs/ufshci.h").read_text()
         registers = registers[registers.index("/* UFSHCI Registers */"):

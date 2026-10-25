@@ -33,7 +33,9 @@ def selector(blob, bindings):
     for role, value in bindings.items():
         stores = f.path_offset("/xboot-stores")
         node = f.add_subnode(stores, role)
-        f.setprop_str(node, "partuuid", value)
+        for key, item in (value.items() if isinstance(value, dict) else {"partuuid": value}.items()):
+            node = f.path_offset('/xboot-stores/' + role)
+            f.setprop_str(node, key, item)
     return packed(f)
 
 
@@ -50,7 +52,7 @@ def independent(blob, role):
     return packed(f)
 
 
-def disk(path, entries, sector=512):
+def disk(path, entries, sector=512, part_mib=1):
     """Sparse synthetic disk with primary/backup GPT; never open a block device."""
     if path.exists():
         raise ValueError("refuse to overwrite an existing fixture")
@@ -58,7 +60,7 @@ def disk(path, entries, sector=512):
     table = bytearray(128 * 128)
     table_blocks = len(table) // sector
     for i, (role, partuuid, blob, name) in enumerate(entries):
-        start, count = (i + 1) * 1024 * 1024 // sector, 1024 * 1024 // sector
+        start, count = (i * part_mib + 1) * 1024 * 1024 // sector, part_mib * 1024 * 1024 // sector
         if len(blob) > count * sector:
             raise ValueError("fixture exceeds its partition")
         struct.pack_into("<16s16sQQQ72s", table, i * 128,
@@ -85,7 +87,7 @@ def disk(path, entries, sector=512):
         f.seek((blocks - 1 - table_blocks) * sector); f.write(table)
         f.write(header(blocks - 1, 1, blocks - 1 - table_blocks))
         for i, (_, _, blob, _) in enumerate(entries):
-            f.seek((i + 1) * 1024 * 1024); f.write(blob)
+            f.seek((i * part_mib + 1) * 1024 * 1024); f.write(blob)
 
 
 def exercise(build, out, name, bundle, disk_path, commands, expected, forbidden=(), sector=512):
@@ -180,6 +182,21 @@ def main():
     external_tree.setprop_u32(external_tree.path_offset("/images/linux-kernel"), "data-position", 0)
     external_image = out / "external-data.img"
     disk(external_image, [("linux", LINUX_UUID, packed(external_tree), "xboot_linux")])
+    files = out / 'fs-input/boot/xboot-store'
+    files.mkdir(parents=True)
+    for role in ('android', 'linux'):
+        (files / (role + '.itb')).write_bytes(standalone[role])
+    (files / 'corrupt.itb').write_bytes(corrupt_blob)
+    fs_image = out / 'ext4.img'
+    with fs_image.open('xb') as stream:
+        stream.truncate(32 * 1024 * 1024)
+    subprocess.run(['mkfs.ext4', '-q', '-F', '-O', '^metadata_csum_seed,^orphan_file',
+                    '-d', str(out / 'fs-input'), str(fs_image)], check=True)
+    fs_disk = out / 'filesystem.img'
+    disk(fs_disk, [('linux', LINUX_UUID, fs_image.read_bytes(), 'xboot-test-store')], part_mib=32)
+    file_bindings = {role: {'partuuid': LINUX_UUID, 'partition-label': 'xboot-test-store',
+                            'path': '/boot/xboot-store/' + role + '.itb'} for role in bind}
+    file_bound = selector(bundle, file_bindings)
     runtime = ["fdt addr ${fdtcontroladdr}",
         'fdt set /chosen bootargs "androidboot.verifiedbootstate=orange androidboot.slot_suffix=_a"']
     cases = [
@@ -197,6 +214,20 @@ def main():
          ["xboot boot linux"], ["independent linux store verified", "xboot.source=store", "XBOOT-HANDOFF: linux PASS"], []),
         ("android-slot-mismatch", bound, slot_image, runtime + ["xboot boot android"],
          ["using embedded fallback", "XBOOT-HANDOFF: android PASS"], ["xboot.source=store"]),
+        ('file-linux', file_bound, fs_disk, ['xboot boot linux'],
+         ['read FIT file /boot/xboot-store/linux.itb', 'xboot.source=store', 'XBOOT-HANDOFF: linux PASS'], []),
+        ('file-android', file_bound, fs_disk, runtime + ['xboot boot android'],
+         ['read FIT file /boot/xboot-store/android.itb', 'xboot.source=store', 'XBOOT-HANDOFF: android PASS'], []),
+        ('file-repeated-check', file_bound, fs_disk, runtime + ['xboot store-check linux', 'xboot store-check android', 'xboot store-check linux'],
+         ['independent linux store verified', 'independent android store verified'], ['store check failed']),
+        ('embedded-rescue', file_bound, fs_disk, ['xboot boot-embedded linux'],
+         ['XBOOT-HANDOFF: linux PASS'], ['xboot.source=store', 'read FIT file', 'probing UFS']),
+        ('file-missing', selector(bundle, {'linux': {**file_bindings['linux'], 'path': '/boot/xboot-store/missing.itb'}}),
+         fs_disk, ['xboot boot linux'], ['using embedded fallback', 'XBOOT-HANDOFF: linux PASS'], ['xboot.source=store']),
+        ('file-corrupt', selector(bundle, {'linux': {**file_bindings['linux'], 'path': '/boot/xboot-store/corrupt.itb'}}),
+         fs_disk, ['xboot boot linux'], ['SHA-256 verification failed', 'using embedded fallback', 'XBOOT-HANDOFF: linux PASS'], ['xboot.source=store']),
+        ('file-traversal', selector(bundle, {'linux': {**file_bindings['linux'], 'path': '/boot/../file.itb'}}),
+         fs_disk, ['xboot boot linux'], ['using embedded fallback', 'XBOOT-HANDOFF: linux PASS'], ['xboot.source=store']),
     ]
     for name, image in [("missing-store", None), ("duplicate-uuid", duplicate),
                         ("wrong-label", wrong_label), ("corrupt", corrupt), ("wrong-role", wrong_role),

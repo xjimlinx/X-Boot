@@ -1,95 +1,127 @@
-# 独立 Android／Linux 启动镜像：只读加载候选
+# 独立 Android／Linux 启动镜像
 
-2026-10-25：加载器代码、主机测试与 QEMU 验证已完成第一阶段；**没有连接手机、创建分区、刷写或完成 OP8 UFS 真机验收**。默认配置不启用此功能。现有 `forks/u-boot` 和旧补丁快照没有被改写；本候选位于根项目 `src/`，使用默认集成构建路径。
-
-## 当前实现
+2026-10-26 当前方案：不改 GPT，复用现有未加密的 `linux_root` 文件系统。
+已安装的 `boot_a` 保持原样；新版选择器通过 `fastboot boot` 仅在 RAM 中试运行。
+默认构建不启用独立存储功能，使用 `--storage` 显式打开。
 
 ```text
-ABL → X-Boot + 内存中的原启动包（保留两个系统的回退镜像）
-       ├─ 选择 Android → 按绑定的 PARTUUID 读取 xboot_android → 校验 → 停止存储 → booti
-       └─ 选择 Linux   → 按绑定的 PARTUUID 读取 xboot_linux   → 校验 → 停止存储 → booti
+ABL → X-Boot 选择器（暂留内嵌的两个系统作为救援）
+       ├─ Android → linux_root:/boot/xboot-store/android.itb
+       └─ Linux   → linux_root:/boot/xboot-store/linux.itb
 ```
 
-每个独立启动区目前使用简单的第一阶段格式：**字节偏移 0 处放一份完整、内嵌数据的 FIT**。这还不是设计提案中的双副本、事务式更新格式。设备编号不固定为 `sdaNN`，不能仅凭分区名选中某个设备。
+两个文件各自包含内核、ramdisk、设备树及 SHA-256；更新其中一个不必重新打包另一个。
+Android 的 system/vendor/源槽，以及 Linux 的根文件系统和匹配模块仍各自独立存在，
+没有塞进这两个 FIT，也没有因此取消版本兼容要求。
 
-- 选择器 FIT 的 `/xboot-stores/android` 或 `/xboot-stores/linux` 中，用单个 `partuuid` 字符串绑定完整 GPT UUID。没有该系统的绑定时不探测存储，直接走原内存启动路径。
-- 只加载所选系统。手机候选只探测 UFS 下的 SCSI 设备；QEMU 使用 VirtIO。遍历 GPT 的配置条目范围，UUID 匹配项必须唯一，并且标签恰为 `xboot_android`／`xboot_linux`。512 B 和 4096 B 扇区分别处理。
-- 先读一个对齐块检查 FIT 头，再按有界长度分配 LMB 内存；上限 96 MiB，向上取整后的读取不能跨过分区或磁盘边界。再次读取时核对头部，拒绝外置 FIT data-offset/data-position。
-- 复用现有的完整 FIT、目标机型、单一系统配置、ARM64、DTB 和各镜像 SHA-256 校验。Android 独立镜像的槽位必须匹配回退镜像，并继续通过 ABL 的 orange 状态和实际源槽检查。
-- 读盘前加入已接受的所选系统 DT 保留内存；独立包仍需遵守同一平台内存、固件与模块契约。本阶段没有新增通用模块版本清单验证，也没有认证启动或防回滚承诺。
-- 加载失败后，只有确认存储退出成功，才使用同一系统的内存回退镜像。进入内核后返回，不再自动尝试第二次内核交接。
+## 通用读取接口与平台边界
 
-## 控制器生命周期
+选择器 FIT 的 `/xboot-stores/{android,linux}` 有两种显式绑定：
 
-上游固定版本的 Qualcomm UFS 驱动没有 remove 回调。本候选通过受版本锚点检查的 `scripts/storage_patch.py` 补入可选退出路径：关闭中断和请求队列、清除 HCE，并有限等待和回读确认；成功后才退出 PHY、释放时钟和描述符。记录并平衡 PHY 初始化引用，避免重复加载累积引用。
+- 文件：`partuuid`、`partition-label`、`path` 三项一起指定。两个系统可共享同一
+  GPT UUID 和标签，但必须指向不同的规范绝对路径，禁止 `..`、重复斜杠等。
+- 原始 FIT：只有 `partuuid`，要求 GPT 标签为 `xboot_android`／`xboot_linux`，
+  完整的内嵌 FIT 从分区字节 0 开始。这是保留的实验接口，本次手机未创建此类分区。
 
-探测或停止失败会锁定“不允许内核交接”的状态；可能仍被 DMA 引用的镜像缓冲区不释放。失败状态不会通过重新选择菜单自动清除。主机 MMIO 模拟只验证代码顺序和错误处理，**不能证明 SM8250 上的寄存器行为或下一套内核的重初始化已经正确**。
+复用固定上游 U-Boot 的 GPT、block、filesystem 和 libfdt API；不固定 `sdaNN`，
+UUID 必须唯一，标签也必须匹配。手机只探测 UFS 下的 SCSI，QEMU 使用 VirtIO。
+尚未实现完整 bootstd bootmeth；文件格式及读盘层可复用，Android 的 ABL 状态、源槽、
+内存与固件契约仍由现有平台验证路径处理。
 
-## 重现验证
+镜像上限 96 MiB，分配有边界、DMA 对齐的 LMB 内存。文件读取要求实际长度与文件大小
+一致、完整 FDT 且无尾随数据；原始读取另检查磁盘和分区边界、两次头部一致。
+两种路径都拒绝外置 FIT 数据，校验机型、唯一 OS 配置、ARM64 元数据、设备树和每项
+镜像 SHA-256。Android 槽位必须匹配回退包，并核对 ABL 的 orange 状态及实际槽位。
+读盘前保留已接受设备树的内存区域，包括 Android CPU P0 的映射 4 KiB 缓解区。
 
-以下操作全部在主机进行，用独立输出目录，不改现有部署产物：
+## 存储生命周期与救援
+
+固定上游 Qualcomm UFS 驱动没有 remove 回调；`scripts/storage_patch.py` 按精确版本
+锚点补充可选退出路径：关闭中断和队列，清除 HCE，有限等待并回读确认，成功后才退出
+PHY、释放时钟和描述符；重探测平衡 PHY 引用并清理旧子设备绑定。
+
+探测或退出失败会锁定不安全状态，禁止内核交接；可能仍被 DMA 使用的缓冲区不会释放。
+普通加载／校验失败只有在控制器确认停止后才允许内嵌回退。内核交接后返回不再尝试另一个
+内核。原有软件 `xboot fastboot` 仍未修好，不能把 USB 消失当成复位成功；硬件按键进入
+原厂 fastboot 已实测，安装分区备份保留。
+
+- `xboot check`：检查内嵌启动包。
+- `xboot store-check android|linux`：严格检查指定的独立镜像，不能用回退成功冒充通过。
+- `xboot boot android|linux`：优先独立文件，允许安全的同系统内嵌回退。
+- `xboot boot-embedded android|linux`：明确绕过独立存储，使用内嵌救援；仍受硬件安全状态限制。
+
+## 可复现的导出与更新
+
+`scripts/split_fit.py` 从带输入 SHA-256 的原双系统 FIT 导出 `android.itb`、`linux.itb`，
+保留各自配置和全部镜像／哈希属性，移除另一个系统和选择器存储绑定。
+`scripts/bind_stores.py` 为选择器添加上述绑定，并验证内嵌回退内容不变。
+两者只有主机文件操作，不接触手机或 GPT。
+
+```sh
+python3 scripts/split_fit.py --fit ORIGINAL.itb --fit-sha256 SHA256 --out artifacts/exports-NEW
+python3 scripts/bind_stores.py --fit ORIGINAL.itb --fit-sha256 SHA256 \
+  --android-partuuid UUID --android-partition-label linux_root \
+  --android-path /boot/xboot-store/android.itb \
+  --linux-partuuid UUID --linux-partition-label linux_root \
+  --linux-path /boot/xboot-store/linux.itb --out artifacts/bindings-NEW
+python3 scripts/build_fit_store_put.py --out artifacts/publisher-NEW
+```
+
+`tools/fit_store_put.c` 的原子发布器只更新私有目录内所选角色：
+
+```text
+fit-store-put DIRECTORY ROLE TARGET NEW_SHA256 OLD_SHA256_OR_- INPUT
+```
+
+`-` 只允许首次创建，后续必须给出当前文件的预期哈希。发布器使用独立角色锁、
+目录 FD、禁止符号链接、有限长度、完整新文件哈希和 FIT 机型／单一角色检查；完整的
+载荷语义及每项哈希仍由导出工具与引导器校验。先写临时文件并 fsync，再保留当前文件
+为 `ROLE.previous.itb` 并同步目录，最后原子 rename 发布新文件并同步目录。
+它没有挂载、分区或引导器写入 API，另一角色不参与更新。退出码 3 表示 rename 已发生
+但持久化确认失败，需要检查 current/previous；不能假定失败就毫无修改。
+
+主机 ASAN/UBSAN 测试覆盖两角色独立更新、旧版本保存、错误哈希／机型／角色、过期更新、
+符号链接/FIFO、并发写入，以及三个关键阶段杀死写进程。该测试证明进程异常退出行为，
+不能替代真实断电及存储介质持久化测试。发布器不自动删除残留 `.next` 文件，也没有
+自动开机成功计数／跨代回滚策略。模块匹配、Android 源槽及 OTA 保留选择器仍需维护。
+
+## 验证命令
 
 ```sh
 python3 scripts/build.py qemu --jobs 32 --storage --output build/storage-qemu
-python3 scripts/build.py op8 --jobs 32 --storage --output build/storage-op8
-python3 scripts/build.py op8 --jobs 32 --output build/storage-default-op8
+python3 scripts/build.py op8 --jobs 32 --storage --output build/storage-device-op8-files
 python3 -m unittest discover -s tests -v
 python3 scripts/qemu_storage_smoke.py --out artifacts/storage-qemu-NEW
-python3 scripts/static_check.py --target op8 --build build/storage-op8 \
+python3 scripts/static_check.py --target op8 --build build/storage-device-op8-files \
   --sources xboot xboot_storage --output artifacts/storage-analyzer-NEW
 ```
 
-QEMU 测试盘由脚本合成，模拟器以只读方式打开。场景覆盖两种系统交接、重复加载、未配置绑定、所选系统隔离、UUID 格式与重复 UUID、标签、机型、系统角色、Android 槽位、哈希损坏、超大／跨分区长度、外置 FIT 数据，以及 4096 B 扇区。
+本轮主机测试 89 项、QEMU 存储场景 24 项（含文件、原始读取及强制内嵌救援）；
+OP8 实际编译参数下两份源文件通过 GCC `-fanalyzer` 和警告转错误检查。
+QEMU 交接使用测试载荷，不能当作真实 OS 或 OP8 UFS 验收。
 
-`xboot check`／原菜单 Verify 仍检查内存中的回退启动包。新增 `xboot store-check android`／`xboot store-check linux` 严格检查对应独立存储，缺失或错误会返回失败；不会把回退包通过误报成独立存储通过。
+## 授权实机进展
 
-## 准备绑定文件
+1. 两次早期软件 fastboot 试验失败，由用户硬件按键恢复；未修改安装分区。
+2. 跳过软件复位后，RAM 选择器成功交接 Android，专用参数排除了异常重启回旧包。
+3. UFS/GPT 实机负对照正确拒绝标签不匹配，退出控制器后成功交接 Android。
+4. 现有 `linux_root` 原先有历史 ext4 错误。用户单独授权后，先保存元数据镜像、
+   实际将覆盖的块和 undo，在主机使用同版工具演练，再做保守修复；只读复查通过。
+   这是现有文件系统修复，不是格式化或分区迁移，元数据备份不等于全文件备份。
+5. 新建 `/boot/xboot-store`，通过发布器写入两个独立 FIT，回读哈希一致。
+6. RAM 选择器真实读取两文件，严格校验和控制器停止均成功；Android 从独立文件
+   完成开机，读到 `androidboot.xboot_trial=files_android_v5`，boot_a 原哈希未变。
+7. 同一候选选择 Linux 后，SSH 实测内核 `7.2.5-op8-mainline`，根为正确的 linux_root，
+   `systemctl is-system-running` 返回 running，读到 `xboot.trial=files_linux_v5`。
+   两个独立 FIT 的设备端哈希与发布结果一致，确认两套真实系统均从独立文件开机。
 
-`scripts/bind_stores.py` 接受现有 OP8 双系统 FIT 和已核实的新分区 UUID，输出单独的 `selector.itb` 及清单。要求输入 SHA-256，拒绝覆盖已有绑定和输出目录，并逐项确认回退镜像及配置的属性保持不变。它不修改 boot 分区，也不生成 GPT 或可直接刷写的 boot.img。
+原始证据在忽略目录 `artifacts/storage-device-review-20261025-v2/` 及相邻适配仓库
+`outputs/xboot-files-*`、`outputs/xboot-linux-metadata-*`，不提交设备日志或二进制。
+设备端顺序更新 Android、Linux 两文件后，每次均核对另一角色哈希不变及 previous
+哈希等于旧版。更新内容仅为启动测试标记，三项 OS 载荷保持原字节；更新后的重启及
+选择器固化结果随实测补充。CPU P0、休眠稳定性、
+软件 fastboot 仍开放；本功能验收不等于整机日常稳定。
 
-绑定应在存储布局与恢复方案确定后准备；示意名称不是当前手机已经存在的新分区。不要将 `linux_root`、`vm-linux_a`、Android 原有 B 槽或其他现有分区拿来充当测试启动区。
-
-## 剩余边界
-
-1. 临时启动下验证 OP8 UFS 的探测、只读读取、退出、Android/Linux 交接与失败恢复。
-2. 核实当前 GPT／文件系统与可用空间，再制定、审查具体迁移和逆向恢复计划。
-3. 实现独立启动区双副本和掉电安全的更新元数据；当前单 FIT 格式不能原地更新后直接声称断电安全。
-4. 明确匹配模块、Android system/vendor/slot、开机成功与回退计数契约，以及 OTA 如何保留 X-Boot。
-
-CPU P0 和休眠稳定性问题仍独立开放；本功能通过不等于日常可靠性验收。
-
-## 本轮验证记录
-
-- 功能开启的 QEMU／OP8，以及功能关闭的 OP8：三个独立目录均编译通过。
-- 全部 82 项主机测试通过，新增测试含 ASAN／UBSAN、真实退出函数的失败锁定、UUID 绑定和原 FIT 属性保持。
-- 17 项 QEMU 场景通过；这是测试载荷交接，不是真实 Android/Linux 系统启动，更不是 OP8 UFS 通过。
-- `xboot.c` 和 `xboot_storage.c` 在 OP8 实际编译参数下通过 GCC `-fanalyzer` 与警告转错误检查。
-- 基于已保存的当前 boot_a，离线替换 X-Boot 后生成未绑定独立分区的候选包：Android/Linux 的六项载荷、原控制 DT、vendor DT 均保持原字节。候选没有 AVB footer，标记为 `flash_ready=false`，没有部署。
-- 证据在忽略目录 `artifacts/storage-loader-review-20261025/`；原有未提交改动保留，本轮专属差异另存为 `storage-loader-only.patch`。
-
-参考：[U-Boot 分区 API](https://docs.u-boot.org/en/latest/api/part.html)、[驱动生命周期](https://docs.u-boot.org/en/latest/develop/driver-model/design.html)。实际接口以 `upstream.lock.json` 固定的源码为准。
-
-## 后续授权实机接触：尚未通过恢复路径验收
-
-用户随后明确允许在保留 fastboot 恢复能力的条件下接触手机，例外记录于 AGENTS.md。
-两次仅 RAM 启动的候选均进入 X-Boot，Android/Linux 镜像 SHA-256 校验通过；
-请求软件 fastboot 后 USB 失联，未观察到软件返回成功。第一轮用户用按键进入
-原厂 fastboot，并从未修改的磁盘启动包恢复 Android，boot_a 和 ABL 校验值保持。
-
-源码另补了有界 watchdog 复位等待，确认停止后才回滚 PON 和恢复 USB；停止不确定
-时禁止交接内核。主机测试通过，但第二轮仍在 USB 退出后的观察盲区失联，不能认定
-修好了复位。最后可见的 USB stage2 文本不等于实际卡点，之后日志本来就从 USB 移除。
-
-本轮没有任何 store 绑定，因此独立存储 UFS 探测、读盘与退出尚未上机验证，
-也没有新建分区或刷写。候选不能据此固化。先恢复手机，再分离 USB 退出与复位阶段。
-
-### 新候选 Android 交接已通过
-
-随后直接从 fastboot RAM 启动候选，跳过软件 fastboot 请求，执行 `xboot boot android`。
-39.4 秒后 Android 完成开机，并读到专用 `androidboot.xboot_trial=storage_v3` 标记，
-确认这次是候选交接成功，而不是异常重启后从磁盘启动旧包。Android/Linux 的六项
-镜像数据保持原字节，仅 Android 测试参数增加该标记。此次 USB 退出后可完成内核交接，
-所以前两次的 USB 末行不能作为“USB 退出必定卡死”的证据。
-
-本次只确认 Android 分支；Linux 尚未在这份候选上启动，独立存储读取仍待验证。
-用户要求后续直接在 fastboot 与候选之间推进，失败才做必要恢复，不重复启动基线。
+参考：[FIT](https://docs.u-boot.org/en/latest/usage/fit/howto.html)、
+[分区 API](https://docs.u-boot.org/en/latest/api/part.html)、
+[驱动生命周期](https://docs.u-boot.org/en/latest/develop/driver-model/design.html)。

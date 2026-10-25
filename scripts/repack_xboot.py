@@ -40,17 +40,17 @@ def has_property(tree, node, name):
     return tree.getprop(node, name, quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND
 
 
-def verify_fit(blob):
+def verify_fit(blob, target="oneplus,instantnoodle", roles=("android", "linux")):
     if (len(blob) < 40 or len(blob) > MAX_IMAGE or
             libfdt.fdt_check_full(bytearray(blob), len(blob))):
         raise ValueError("invalid embedded FIT; this is not an X-Boot backup")
     tree = libfdt.Fdt(blob)
     if tree.totalsize() != len(blob):
         raise ValueError("FIT contains unsupported trailing data")
-    if string(tree, 0, "xboot,target") != "oneplus,instantnoodle":
-        raise ValueError("FIT is not for OP8")
+    if string(tree, 0, "xboot,target") != target:
+        raise ValueError("FIT target mismatch")
     entries = {}
-    for name in ("android", "linux"):
+    for name in roles:
         conf = tree.path_offset("/configurations/" + name)
         if string(tree, conf, "xboot,os") != name:
             raise ValueError("FIT OS mismatch")

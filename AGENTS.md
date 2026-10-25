@@ -13,3 +13,11 @@ conditional on preserving fastboot recovery. Read-only inspection and temporary
 fastboot RAM boots are allowed. Preserve installed boot, ABL/XBL, recovery, slot
 B, firmware, calibration and partition layout. This exception does not authorize
 partition migration or flashing; retain host/QEMU versus hardware distinctions.
+
+User direction (2026-10-26): use independent FIT files on the existing
+unencrypted Linux filesystem first, without repartitioning. New private boot
+files may be published in /boot/xboot-store on linux_root, preserving the
+existing Linux deployment and matched modules. The user separately authorized
+conservative linux_root metadata repair after a verified host rehearsal and
+backing up the exact blocks to be overwritten; this does not authorize other
+filesystem repairs, formatting, Android userdata changes or partition flashes.
