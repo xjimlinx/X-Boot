@@ -30,4 +30,11 @@ static inline bool xb_storage_safe(void) { return true; }
 static inline void xb_storage_release(struct xb_storage_image *image) { }
 #endif
 
+#ifdef CONFIG_XBOOT_STATE
+struct xb_state_binding;
+int xb_storage_state_io(const struct xb_state_binding *binding, unsigned char *data,
+		       const unsigned char *next, int slot, u64 expected,
+		       bool *writable);
+#endif
+
 #endif

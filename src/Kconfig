@@ -25,3 +25,11 @@ config XBOOT_STORAGE
 	  absent binding never probes storage. Failed validation uses the embedded
 	  fallback only after controller shutdown succeeds. No partition writes,
 	  updater, automatic rollback metadata or A/B OTA integration is provided.
+
+config XBOOT_STATE
+	bool "Bounded persistent settings in an initialized private file"
+	depends on XBOOT_STORAGE && FS_EXT4
+	help
+	  Experimental redundant settings, explicitly bound by GPT UUID, label,
+	  path, inode and file identity. Updates only an inactive owned 4KiB data
+	  record. Does not enable ext4 metadata writes, saveenv or A/B updates.

@@ -14,7 +14,7 @@ def main():
     parser.add_argument("--target", choices=("op8", "qemu"), default="op8")
     parser.add_argument("--build", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--sources", nargs="+", choices=("xboot", "xboot_storage", "xboot_settings", "xboot_menu", "xboot_menu_canvas", "xboot_keys"),
+    parser.add_argument("--sources", nargs="+", choices=("xboot", "xboot_storage", "xboot_state", "xboot_settings", "xboot_menu", "xboot_menu_canvas", "xboot_keys"),
                         default=["xboot", "xboot_settings", "xboot_menu", "xboot_menu_canvas"])
     args = parser.parse_args()
     build = (args.build or ROOT / "build" / args.target).resolve()

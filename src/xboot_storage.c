@@ -15,6 +15,13 @@
 #include <linux/sizes.h>
 #include "xboot_storage.h"
 #include "xboot_storage_bounds.h"
+#ifdef CONFIG_XBOOT_STATE
+#include <ext4fs.h>
+#include <ext_common.h>
+#include <memalign.h>
+#include "xboot_state.h"
+#include "xboot_state_extent.h"
+#endif
 
 static bool xb_storage_opened, xb_storage_poisoned;
 
@@ -254,3 +261,126 @@ void xb_storage_release(struct xb_storage_image *image)
 	}
 	memset(image, 0, sizeof(*image));
 }
+
+#ifdef CONFIG_XBOOT_STATE
+/* Only an identified inactive file-data block reaches this write primitive. */
+static int xb_state_write_block(struct blk_desc *desc, lbaint_t lba,
+				const void *buffer)
+{
+	ALLOC_CACHE_ALIGN_BUFFER(struct scsi_cmd, cmd, 1);
+	unsigned int sectors = XB_STATE_SLOT / desc->blksz;
+	int ret;
+
+	if (IS_ENABLED(CONFIG_XBOOT_QEMU_TEST)) {
+		/* Fixture disks use cache=directsync. This is not a phone flush test. */
+		return blk_dwrite(desc, lba, sectors, buffer) == sectors ? 0 : -EIO;
+	}
+	if (lba > UINT32_MAX || sectors > UINT32_MAX - lba || !desc->bdev ||
+	    !desc->bdev->parent) return -EINVAL;
+	memset(cmd, 0, sizeof(*cmd));
+	cmd->target = desc->target; cmd->lun = desc->lun;
+	cmd->cmd[0] = SCSI_WRITE10;
+	cmd->cmd[2] = lba >> 24; cmd->cmd[3] = lba >> 16;
+	cmd->cmd[4] = lba >> 8; cmd->cmd[5] = lba;
+	cmd->cmd[7] = sectors >> 8; cmd->cmd[8] = sectors;
+	cmd->cmdlen = 10; cmd->datalen = XB_STATE_SLOT;
+	cmd->pdata = (unsigned char *)buffer; cmd->dma_dir = DMA_TO_DEVICE;
+	ret = scsi_exec(desc->bdev->parent, cmd);
+	if (ret) return ret;
+	/* An explicit no-data flush is required and its failure is propagated.
+	 * The pinned generic scsi_write reports its flush error only by printk.
+	 */
+	memset(cmd, 0, sizeof(*cmd));
+	cmd->target = desc->target; cmd->lun = desc->lun;
+	cmd->cmd[0] = SCSI_SYNC_CACHE; cmd->cmdlen = 10;
+	cmd->pdata = (unsigned char *)buffer; cmd->dma_dir = DMA_NONE;
+	return scsi_exec(desc->bdev->parent, cmd);
+}
+
+static int xb_state_file_io(const struct xb_state_binding *binding,
+			    struct blk_desc *desc, const struct disk_partition *part,
+			    int partnum, unsigned char *data, const unsigned char *next,
+			    int slot, u64 expected, bool *writable)
+{
+	struct xb_state_values values;
+	uint64_t blocks[2], fs_blocks, sequence, next_sequence;
+	lbaint_t lba[2];
+	unsigned int sectors, i;
+	loff_t size = 0;
+	int active, ret;
+
+	if (desc->blksz != 512 && desc->blksz != 4096) return -EINVAL;
+	sectors = XB_STATE_SLOT / desc->blksz;
+	if (part->start >= desc->lba || part->size > desc->lba - part->start) return -EINVAL;
+	ret = fs_set_blk_dev_with_part(desc, partnum);
+	if (ret) return ret;
+	if (fs_get_type() != FS_TYPE_EXT || !ext4fs_root ||
+	    ext4fs_open(binding->path, &size) || size != XB_STATE_BYTES ||
+	    !ext4fs_file || ext4fs_file->ino <= 0 ||
+	    (u32)ext4fs_file->ino != binding->inode ||
+	    le32_to_cpu(ext4fs_root->sblock.log2_block_size) != 2) return -EINVAL;
+	fs_blocks = le32_to_cpu(ext4fs_root->sblock.total_blocks) |
+		    (u64)le32_to_cpu(ext4fs_root->sblock.total_blocks_high) << 32;
+	if (fs_blocks > part->size / sectors ||
+	    !xb_state_extents((const uint8_t *)&ext4fs_file->inode, fs_blocks, blocks)) return -EINVAL;
+	*writable = le16_to_cpu(ext4fs_root->sblock.fs_state) == 1 &&
+		    !(le32_to_cpu(ext4fs_root->sblock.feature_incompat) & 4) &&
+		    !(le32_to_cpu(ext4fs_root->sblock.feature_ro_compat) & 0x10000);
+	for (i = 0; i < 2; i++) lba[i] = part->start + blocks[i] * sectors;
+	fs_close(); /* No metadata operation follows discovery. */
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
+	for (i = 0; i < 2; i++)
+		if (blk_dread(desc, lba[i], sectors, data + i * XB_STATE_SLOT) != sectors) return -EIO;
+	active = xb_state_choose(data, binding->id, &values, &sequence);
+	if (active < 0) return -EINVAL;
+	if (!next) return 0;
+	if (!*writable) return -EROFS;
+	if (sequence != expected) return -ESTALE;
+	if (expected == UINT64_MAX || slot != 1 - active ||
+	    !xb_state_owned(data + slot * XB_STATE_SLOT, binding->id, slot) ||
+	    !xb_state_decode(next, binding->id, slot, &values, &next_sequence) ||
+	    next_sequence != expected + 1) return -EINVAL;
+	memcpy(data + XB_STATE_BYTES, next, XB_STATE_SLOT);
+	ret = xb_state_write_block(desc, lba[slot], data + XB_STATE_BYTES);
+	if (ret) return ret;
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
+	if (blk_dread(desc, lba[slot], sectors, data + slot * XB_STATE_SLOT) != sectors ||
+	    memcmp(data + slot * XB_STATE_SLOT, next, XB_STATE_SLOT)) return -EIO;
+	if (blk_dread(desc, lba[active], sectors, data + XB_STATE_BYTES) != sectors ||
+	    memcmp(data + active * XB_STATE_SLOT, data + XB_STATE_BYTES, XB_STATE_SLOT)) return -EIO;
+	printf("X-Boot settings: saved generation %llu; peer unchanged\n", (u64)next_sequence);
+	return 0;
+}
+
+int xb_storage_state_io(const struct xb_state_binding *binding, unsigned char *data,
+		       const unsigned char *next, int slot, u64 expected, bool *writable)
+{
+	struct xb_storage_image image = { 0 };
+	struct blk_desc *desc = NULL;
+	struct disk_partition part = { 0 };
+	phys_addr_t addr = SZ_4G;
+	int partnum = 0, ret, close_ret;
+
+	*writable = false;
+	if (!xb_storage_uuid(binding->uuid) || !binding->label || !*binding->label ||
+	    strnlen(binding->label, PART_NAME_LEN) == PART_NAME_LEN ||
+	    !xb_storage_path(binding->path) || !binding->inode) return -EINVAL;
+	ret = xb_storage_open();
+	if (!ret) ret = xb_storage_find(binding->uuid, binding->label, &desc, &part, &partnum);
+	if (!ret && (!desc || partnum <= 0)) ret = -ENODEV;
+	if (!ret && lmb_alloc_mem(LMB_MEM_ALLOC_MAX, SZ_4K, &addr,
+				 3 * XB_STATE_SLOT, LMB_NOOVERWRITE)) ret = -ENOMEM;
+	if (!ret) {
+		image.addr = addr; image.allocated = 3 * XB_STATE_SLOT;
+		image.fit = map_sysmem(addr, image.allocated);
+		ret = xb_state_file_io(binding, desc, &part, partnum, image.fit,
+				      next, slot, expected, writable);
+	}
+	fs_close();
+	close_ret = xb_storage_close();
+	if (close_ret) return close_ret; /* retain possible DMA references */
+	if (!ret) memcpy(data, image.fit, XB_STATE_BYTES);
+	xb_storage_release(&image);
+	return ret;
+}
+#endif

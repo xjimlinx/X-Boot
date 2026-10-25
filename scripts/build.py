@@ -61,12 +61,18 @@ def prepare():
     generated.update({"cmd/xboot_storage.c", "cmd/xboot_storage.h",
                       "cmd/xboot_storage_bounds.h", "drivers/ufs/ufs-qcom.c",
                       "drivers/ufs/xboot_ufs_stop.h"})
+    generated.update({"cmd/xboot_state.c", "cmd/xboot_state.h",
+                      "cmd/xboot_state_core.h", "cmd/xboot_state_extent.h"})
     status = subprocess.check_output(["git", "-C", str(src), "status", "--porcelain=v1",
                                       "-z", "--untracked-files=all"]).decode().split("\0")
     unexpected = [record for record in status if record and record[3:] not in generated]
     if unexpected:
         raise ValueError(f"unmanaged changes in pinned U-Boot checkout: {unexpected}")
     for dest, origin in (("cmd/xboot.c", "src/xboot.c"),
+                         ("cmd/xboot_state.c", "src/xboot_state.c"),
+                         ("cmd/xboot_state.h", "src/xboot_state.h"),
+                         ("cmd/xboot_state_core.h", "src/xboot_state_core.h"),
+                         ("cmd/xboot_state_extent.h", "src/xboot_state_extent.h"),
                          ("cmd/xboot_storage.c", "src/xboot_storage.c"),
                          ("cmd/xboot_storage.h", "src/xboot_storage.h"),
                          ("cmd/xboot_storage_bounds.h", "src/xboot_storage_bounds.h"),
@@ -92,7 +98,7 @@ def prepare():
         shutil.copyfile(theme_header, src / "cmd" / "xboot_theme_generated.h")
     elif (src / "cmd" / "xboot_theme_generated.h").exists():
         (src / "cmd" / "xboot_theme_generated.h").unlink()
-    for dest, addition in (("cmd/Makefile", "\nobj-$(CONFIG_CMD_XBOOT) += xboot.o xboot_menu.o xboot_menu_canvas.o xboot_keys.o xboot_settings.o\nobj-$(CONFIG_XBOOT_STORAGE) += xboot_storage.o\n"),
+    for dest, addition in (("cmd/Makefile", "\nobj-$(CONFIG_CMD_XBOOT) += xboot.o xboot_menu.o xboot_menu_canvas.o xboot_keys.o xboot_settings.o\nobj-$(CONFIG_XBOOT_STORAGE) += xboot_storage.o\nobj-$(CONFIG_XBOOT_STATE) += xboot_state.o\n"),
                            ("cmd/Kconfig", "\n" + (ROOT / "src/Kconfig").read_text())):
         # Always derive changes from the pinned source, making this idempotent.
         original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
@@ -188,7 +194,11 @@ def main():
     parser.add_argument("--source", type=Path, help="build an existing standalone X-Boot U-Boot fork")
     parser.add_argument("--storage", action="store_true",
                         help="opt in to experimental read-only independent FIT stores")
+    parser.add_argument("--state", action="store_true",
+                        help="opt in to explicitly bound private persistent settings; implies --storage")
     args = parser.parse_args()
+    if args.state:
+        args.storage = True
     out = (args.output or ROOT / "build" / args.target).resolve()
     if not out.is_relative_to(ROOT):
         raise ValueError("build output must stay inside X-Boot")
@@ -215,9 +225,13 @@ def main():
         if args.source:
             raise ValueError("--storage requires the current integration source, not an old fork")
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_STORAGE")
+    if args.state:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_STATE")
     make("olddefconfig")
     if args.storage and "CONFIG_XBOOT_STORAGE=y" not in (out / ".config").read_text():
         raise ValueError("storage loader dependencies are not enabled")
+    if args.state and "CONFIG_XBOOT_STATE=y" not in (out / ".config").read_text():
+        raise ValueError("private settings dependencies are not enabled")
     make(f"-j{args.jobs}")
     config = (out / ".config").read_text()
     required = ["CONFIG_CMD_XBOOT=y", "CONFIG_ENV_IS_NOWHERE=y", "CONFIG_SHA256=y"]

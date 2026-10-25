@@ -133,7 +133,7 @@ def selector_snapshot(blob):
             props[value.name] = bytes(value)
             prop = tree.next_property_offset(prop, quiet=(libfdt.NOTFOUND,))
         children = {tree.get_name(child): snapshot(child) for child in subnodes(tree, node)
-                    if node != 0 or tree.get_name(child) != 'xboot-stores'}
+                    if node != 0 or tree.get_name(child) not in ('xboot-stores', 'xboot-settings')}
         return props, children
 
     return snapshot(0)

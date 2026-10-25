@@ -36,3 +36,14 @@ userdata writes. Keep installed-boot verification separate from RAM trials.
 On this Android build use `adb reboot normal` for controlled normal restarts.
 Empty `adb reboot` is translated to `reboot,shell` and can retain the diagnostic
 recovery pre-arm. Do not misclassify that routed restart as a CPU hardlockup.
+
+User direction (2026-10-26): after installed dual-file boot acceptance, add
+persistent last selection and editable settings. The user explicitly requested
+deployment ("那为何还不刷入？"). The validated settings selector may update only
+boot_a, with rollback to the accepted independent-file selector b419ace9...
+if necessary. Candidate SHA-256:
+b65eec234ad495249f4b6e2a7d3ade572e9a43a848587356a27293ca97ba586e.
+Settings and their native tool stay only in /boot/xboot-store on linux_root;
+the bootloader may update only its explicitly identified preallocated settings
+file data records. No general filesystem/partition writer or other protected
+area is authorized by this feature request.

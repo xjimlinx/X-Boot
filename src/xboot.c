@@ -31,6 +31,7 @@
 #include "xboot_keys.h"
 #include "xboot_menu.h"
 #include "xboot_settings.h"
+#include "xboot_state.h"
 #include "xboot_usb_state.h"
 #include "xboot_storage.h"
 
@@ -439,11 +440,7 @@ static int xb_boot(const void *fit, const char *name)
 	old_args = env_get("bootargs") ? strdup(env_get("bootargs")) : NULL;
 	if (env_get("bootargs") && !old_args)
 		goto fail;
-	if (env_set("bootargs", args)) {
-		free(old_args);
-		goto fail;
-	}
-	if (xb_settings_record(name)) {
+	if (xb_settings_record(name) || xb_state_bootargs(args, sizeof(args)) || env_set("bootargs", args)) {
 		env_set("bootargs", old_args);
 		free(old_args);
 		goto fail;
@@ -966,12 +963,39 @@ static void xb_probe(void)
 	xb_pon_dump();
 }
 
+static int xb_prepare_state(const void *fit)
+{
+	struct xb_entry android, linux_entry;
+	int ret;
+
+	if (!xb_state_bound(fit)) return 0;
+	/* Reserve both accepted platform maps before the first settings DMA. */
+	if (xb_entry(fit, "android", &android) || xb_entry(fit, "linux", &linux_entry)) {
+		puts("X-Boot settings: invalid memory contract; using session defaults\n");
+		return 0;
+	}
+	boot_fdt_add_mem_rsv_regions((void *)android.fdt);
+	boot_fdt_add_mem_rsv_regions((void *)linux_entry.fdt);
+	ret = xb_state_load(fit);
+	if (ret) printf("X-Boot settings: load failed (%d); session settings retained\n", ret);
+	return xb_state_safe() ? 0 : CMD_RET_FAILURE;
+}
+
 static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
 	const void *fit;
 	ulong size;
 	int states[2] = { 0, 0 };
 
+	if (argc == 2 && (!strcmp(argv[1], "menu") || !strcmp(argv[1], "settings") ||
+			 !strcmp(argv[1], "state") || !strcmp(argv[1], "state-save"))) {
+		if (xb_bundle(&fit, &size) || xb_prepare_state(fit)) return CMD_RET_FAILURE;
+	}
+	if (argc == 2 && !strcmp(argv[1], "state")) {
+		xb_state_report(); return CMD_RET_SUCCESS;
+	}
+	if (argc == 2 && !strcmp(argv[1], "state-save"))
+		return xb_state_save() ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 	if (argc == 2 && !strcmp(argv[1], "menu"))
 		return xb_menu_loop();
 	if (argc == 2 && !strcmp(argv[1], "settings")) {
@@ -982,6 +1006,7 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 	}
 	if (argc == 3 && !strcmp(argv[1], "setting")) {
 		int ret = xb_settings_action(argv[2]);
+		if (!ret && strcmp(argv[2], "info") && strcmp(argv[2], "back")) ret = xb_state_save();
 		xb_menu_return = xb_settings_active() || !strcmp(argv[2], "back");
 		return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 	}
@@ -1045,10 +1070,17 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 		return CMD_RET_USAGE;
 	if (xb_bundle(&fit, &size))
 		return CMD_RET_FAILURE;
+	if (!strcmp(argv[1], "boot") &&
+	    xb_prepare_state(fit)) return CMD_RET_FAILURE;
 	if (!strcmp(argv[1], "boot"))
 		return xb_boot_selected(fit, argv[2], false);
-	if (!strcmp(argv[1], "boot-embedded"))
-		return xb_boot(fit, argv[2]);
+	if (!strcmp(argv[1], "boot-embedded")) {
+		int ret;
+		xb_state_inhibit(true);
+		ret = xb_boot(fit, argv[2]);
+		xb_state_inhibit(false);
+		return ret;
+	}
 	if (!strcmp(argv[1], "store-check"))
 		return xb_boot_selected(fit, argv[2], true);
 	return xb_check_entries(fit, states);
@@ -1058,7 +1090,8 @@ U_BOOT_CMD(xboot, 3, 0, do_xboot, "X-Boot Linux / Android boot manager",
 	   "discover - find FIT in the ABL-provided initrd\n"
 	   "xboot menu - selection page; result pages return without nesting\n"
 	   "xboot fastboot | recovery - PON request + watchdog reset to vendor mode\n"
-	   "xboot settings - session-only default/delay/quiet/remember/graphics\n"
+	   "xboot settings - default/delay/quiet/remember/graphics\n"
+	   "xboot state | state-save - inspect or save explicitly bound private settings\n"
 	   "xboot reboot | shutdown - reset or power off the device\n"
 	   "xboot keys | usb-state - read-only hardware diagnostics\n"
 	   "xboot probe - read-only capability/state survey (chosen/reset/video/PON)\n"

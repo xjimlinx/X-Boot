@@ -7,6 +7,7 @@
 #include "xboot_bounds.h"
 #include "xboot_menu_canvas.h"
 #include "xboot_settings.h"
+#include "xboot_state.h"
 
 static bool settings_page;
 static char *saved_entries[XB_MAX_ENTRIES], *saved_default, *saved_retry;
@@ -26,8 +27,14 @@ int xb_settings_default_index(void)
 /* Like GRUB's saved selection: record a verified request, not OS success. */
 int xb_settings_record(const char *name)
 {
+	int ret;
 	if (strcmp(name, "android") && strcmp(name, "linux")) return -EINVAL;
-	return env_get_yesno("xboot_remember") == 1 ? env_set("xboot_last", name) : 0;
+	if (env_get_yesno("xboot_remember") != 1) return 0;
+	ret = env_set("xboot_last", name);
+	if (ret) return ret;
+	/* A failed save is visible; only unsafe DMA state prevents OS handoff. */
+	xb_state_save();
+	return xb_state_safe() ? 0 : -EIO;
 }
 
 int xb_settings_delay(void)
@@ -148,13 +155,14 @@ int xb_settings_prepare(void)
 	if (!settings_page)
 		return env_set("bootmenu_default", xb_settings_default_index() ? "1" : "0");
 	if (env_set("bootmenu_default", "0")) return -ENOMEM;
-	if (set_entry(0, "RAM ONLY - RESET ON REBOOT", "info")) return -ENOMEM;
+	if (set_entry(0, xb_state_dirty() ? "CHANGES NOT SAVED" : xb_state_available() ?
+		      "SAVED ACROSS REBOOTS" : "RAM ONLY - RESET ON REBOOT", "info")) return -ENOMEM;
 	value = env_get("xboot_default");
 	snprintf(label, sizeof(label), "Default: %s (cycle)",
 		 value && !strcmp(value, "last") ? "last choice" :
 		 xb_settings_default_index() ? "Linux" : "Android");
 	if (set_entry(1, label, "default")) return -ENOMEM;
-	snprintf(label, sizeof(label), "Remember choice in RAM: %s",
+	snprintf(label, sizeof(label), xb_state_available() ? "Remember last choice: %s" : "Remember choice in RAM: %s",
 		 env_get_yesno("xboot_remember") == 1 ? "on" : "off");
 	if (set_entry(2, label, "remember")) return -ENOMEM;
 	if (xb_settings_delay() < 0)
@@ -166,7 +174,7 @@ int xb_settings_prepare(void)
 	if (set_entry(4, label, "quiet")) return -ENOMEM;
 	snprintf(label, sizeof(label), "Graphical menu: %s", env_get_yesno("xboot_graphics") == 0 ? "off" : "on");
 	if (set_entry(5, label, "graphics") ||
-	    set_entry(6, "Reset session settings", "reset") ||
+	    set_entry(6, xb_state_available() ? "Reset saved settings" : "Reset session settings", "reset") ||
 	    set_entry(7, "Back to boot menu", "back")) return -ENOMEM;
 	for (i = 8; i < XB_MAX_ENTRIES; i++) {
 		snprintf(key, sizeof(key), "bootmenu_%d", i);

@@ -9,6 +9,7 @@
 #include "xboot_menu.h"
 #include "xboot_menu_canvas.h"
 #include "xboot_settings.h"
+#include "xboot_state.h"
 
 /* Optional theme baked from the design tool (tools/bake_theme.py). */
 #if defined(__has_include)
@@ -164,7 +165,8 @@ void xb_menu_begin(int count)
 	} else {
 		drawing = true; remaining = -2; previous = -1;
 		entry_count = count; frame_ready = false;
-		xb_canvas_set_status(xb_settings_active() ? "SETTINGS - SESSION ONLY / RAM" : slot_status());
+		xb_canvas_set_status(xb_settings_active() ? (xb_state_dirty() ? "SETTINGS - NOT SAVED" :
+			xb_state_available() ? "SETTINGS - SAVED" : "SETTINGS - SESSION ONLY / RAM") : slot_status());
 #ifdef XB_HAVE_BUILTIN_THEME
 		canvas.theme = &xb_builtin_theme;
 		if (xb_settings_active() || count != (int)XB_BUILTIN_ENTRY_COUNT) {
