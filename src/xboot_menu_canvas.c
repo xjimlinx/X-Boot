@@ -369,6 +369,12 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 	static const signed char shutdown[][4] = {
 		{16,9,18,13},{18,13,16,17},{16,17,12,19},{12,19,8,17},{8,17,6,13},{6,13,8,9},
 		{12,4,12,12} };
+	static const signed char recovery[][4] = {
+		{4,7,20,7},{20,7,20,20},{20,20,4,20},{4,20,4,7},
+		{8,7,8,4},{8,4,16,4},{16,4,16,7},{12,10,12,17},{8,14,16,14} };
+	static const signed char settings[][4] = {
+		{4,6,20,6},{4,12,20,12},{4,18,20,18},
+		{8,3,8,9},{16,9,16,15},{10,15,10,21} };
 	const signed char (*segments)[4];
 	int n, weight, x, y;
 	if (!xb_canvas_valid(c) || size < 6 || size > 1024) return;
@@ -384,6 +390,8 @@ void xb_canvas_icon(struct xb_canvas *c, enum xb_menu_role role,
 	case XB_ROLE_FASTBOOT: segments = fastboot; n = sizeof(fastboot) / 4; break;
 	case XB_ROLE_REBOOT: segments = reboot; n = sizeof(reboot) / 4; break;
 	case XB_ROLE_SHUTDOWN: segments = shutdown; n = sizeof(shutdown) / 4; break;
+	case XB_ROLE_RECOVERY: segments = recovery; n = sizeof(recovery) / 4; break;
+	case XB_ROLE_SETTINGS: segments = settings; n = sizeof(settings) / 4; break;
 	default: segments = console; n = sizeof(console) / 4; break;
 	}
 	for (int i = 0; i < n; i++)
@@ -399,6 +407,8 @@ enum xb_menu_role xb_menu_entry_role(int index, int count)
 	if (index == 5) return XB_ROLE_FASTBOOT;
 	if (index == 6) return XB_ROLE_REBOOT;
 	if (index == 7) return XB_ROLE_SHUTDOWN;
+	if (index == 8) return XB_ROLE_RECOVERY;
+	if (index == 9) return XB_ROLE_SETTINGS;
 	return XB_ROLE_GENERIC;
 }
 
@@ -452,7 +462,8 @@ static int layout_overridden(const struct xb_canvas *c)
 struct xb_menu_layout xb_menu_layout(const struct xb_canvas *c, int count)
 {
 	struct xb_menu_layout l;
-	int hunit = c->height / (120 + (count > 2 ? count - 2 : 0) * 13);
+	int rows = count > 4 ? count - 1 : count;
+	int hunit = c->height / (49 + rows * XB_ENTRY_H + (rows - 1) * 3 + 34);
 	int i, stack, content = 0;
 
 	l.unit = c->width / 80;
@@ -507,7 +518,7 @@ struct xb_region xb_canvas_entry_region(const struct xb_canvas *c, int index, in
 
 struct xb_region xb_canvas_countdown_region(const struct xb_canvas *c)
 {
-	int u = xb_menu_layout(c, 6).unit;
+	int u = xb_menu_layout(c, c->menu_count >= 2 ? c->menu_count : 6).unit;
 	return (struct xb_region) {0, c->height - 30 * u, c->width, 5 * u};
 }
 
@@ -517,6 +528,7 @@ void xb_canvas_frame(struct xb_canvas *c, int active, int count)
 	int u, i;
 	(void)active;
 	if (!xb_canvas_valid(c)) return;
+	c->menu_count = count;
 	l = xb_menu_layout(c, count); u = l.unit;
 	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
 	/* A restrained warm top light, avoiding a full-screen gradient. */
@@ -578,6 +590,8 @@ static void default_label(enum xb_menu_role role, const char **name, const char 
 	if (role == XB_ROLE_FASTBOOT) *name = "FASTBOOT";
 	if (role == XB_ROLE_REBOOT) *name = "REBOOT";
 	if (role == XB_ROLE_SHUTDOWN) *name = "SHUTDOWN";
+	if (role == XB_ROLE_RECOVERY) *name = "RECOVERY";
+	if (role == XB_ROLE_SETTINGS) { *name = "SETTINGS"; *sub = "DEFAULT / QUIET / TIMEOUT"; }
 }
 
 void xb_canvas_entry_role(struct xb_canvas *c, int index, const char *title,
@@ -722,11 +736,16 @@ void xb_canvas_transition(struct xb_canvas *c, const char *title)
 	const char *name = "OPENING CONSOLE";
 	int u;
 	if (!xb_canvas_valid(c)) return;
-	l = xb_menu_layout(c, 6); u = l.unit;
+	l = xb_menu_layout(c, c->menu_count >= 2 ? c->menu_count : 6); u = l.unit;
 	if (title && (title[0] == '1')) name = "BOOTING ANDROID";
 	else if (title && title[0] == '2') name = "BOOTING LINUX";
 	else if (title && title[0] == '3') name = "VERIFYING BUNDLE";
 	else if (title && title[0] == '4') name = "READING SYSTEMS";
+	else if (title && title[0] == '6') name = "ENTERING FASTBOOT";
+	else if (title && title[0] == '7') name = "REBOOTING";
+	else if (title && title[0] == '8') name = "POWERING OFF";
+	else if (title && title[0] == '9') name = "ENTERING RECOVERY";
+	else if (title && (title[0] == 'A' || title[0] == 'a')) name = "OPENING SETTINGS";
 	name = xstr(c, XB_STR_TRANS_TITLE, name);
 	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
 	if (SHOWN(show_logo)) {
@@ -748,7 +767,7 @@ void xb_canvas_countdown(struct xb_canvas *c, int seconds)
 	char caption[128];
 	int u;
 	if (!xb_canvas_valid(c)) return;
-	l = xb_menu_layout(c, 6); u = l.unit;
+	l = xb_menu_layout(c, c->menu_count >= 2 ? c->menu_count : 6); u = l.unit;
 	rect(c, 0, c->height - 30 * u, c->width, 5 * u, COL(bg, BG));
 	if (seconds < 0) {
 		themed_center(c, XB_TX_COUNTDOWN, c->height - 29 * u,
@@ -757,7 +776,9 @@ void xb_canvas_countdown(struct xb_canvas *c, int seconds)
 		return;
 	}
 	format_seconds(caption, sizeof(caption),
-		       xstr(c, XB_STR_COUNTDOWN, "ANDROID STARTS IN {s} S - ANY KEY TO PAUSE"),
+		       xstr(c, XB_STR_COUNTDOWN, c->default_linux ?
+			     "LINUX STARTS IN {s} S - ANY KEY TO PAUSE" :
+			     "ANDROID STARTS IN {s} S - ANY KEY TO PAUSE"),
 		       seconds);
 	themed_center(c, XB_TX_COUNTDOWN, c->height - 29 * u, caption, u / 5 + 1, ORANGE, u / 5);
 }
@@ -768,7 +789,7 @@ void xb_canvas_result(struct xb_canvas *c, const char *title,
 	struct xb_menu_layout l;
 	int u, y;
 	if (!xb_canvas_valid(c)) return;
-	l = xb_menu_layout(c, 6); u = l.unit; y = c->height / 2;
+	l = xb_menu_layout(c, c->menu_count >= 2 ? c->menu_count : 6); u = l.unit; y = c->height / 2;
 	rect(c, 0, 0, c->width, c->height, COL(bg, BG));
 	if (SHOWN(show_logo)) {
 		int dx = c->theme ? c->theme->logo_dx : 0;

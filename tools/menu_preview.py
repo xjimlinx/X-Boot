@@ -361,7 +361,7 @@ const THEME_SPEC = {
   status_bad:{ label:'失败色', kind:'color', def:'#f52c3e' },
 };
 const ROLES = ['XeinOS 圆环', 'Arch A', '校验盾', '列表', '控制台',
-  '退出箭头', 'Fastboot 闪电', '重启环', '关机', '通用'];
+  '退出箭头', 'Fastboot 闪电', '重启环', '关机', '通用', 'Recovery 工具箱', '设置滑杆'];
 const DEFAULT_ENTRIES = [
   { name:'ANDROID', sub:'XEINOS - OCTOBER ZWEI', role:0, h:0 },
   { name:'LINUX', sub:'ARCH LINUX ARM', role:1, h:0 },
@@ -371,6 +371,8 @@ const DEFAULT_ENTRIES = [
   { name:'FASTBOOT', sub:'', role:6, h:0 },
   { name:'REBOOT', sub:'', role:7, h:0 },
   { name:'SHUTDOWN', sub:'', role:8, h:0 },
+  { name:'RECOVERY', sub:'', role:10, h:0 },
+  { name:'SETTINGS', sub:'DEFAULT / QUIET / TIMEOUT', role:11, h:0 },
   { name:'0 OR ESC - RETURN TO CONSOLE', sub:'', role:5, h:0 },
 ];
 
@@ -529,7 +531,7 @@ function canvasInspector() {
     <input type="text" data-bind="status" value="${esc(state.status)}"></div>`;
   if (state.mode === 'menu') {
     h += `<div class="field"><label class="row">条目数 <span class="val">${state.entries.length}</span></label>
-      <input type="range" min="2" max="10" id="countRange" value="${state.entries.length}"></div>`;
+      <input type="range" min="2" max="12" id="countRange" value="${state.entries.length}"></div>`;
     h += `<div class="field"><label class="row">条目间距 <span class="val" id="gapVal">${state.gap || '默认'}</span></label>
       <input type="range" min="0" max="20" value="${state.gap}" data-bind="gap"></div>`;
     h += `<div class="check"><input type="checkbox" data-bind="countdown" ${state.countdown ? 'checked' : ''}> 自动启动倒计时</div>`;
@@ -639,7 +641,7 @@ function refreshLabels(changed) {
   else if (changed === 'seconds') set('secVal', state.seconds);
 }
 function setCount(n) {
-  n = Math.max(2, Math.min(10, n));
+  n = Math.max(2, Math.min(12, n));
   while (state.entries.length < n) {
     const i = state.entries.length;
     state.entries.push({ name:'ITEM ' + (i + 1), sub:'', role:6, h:0 });

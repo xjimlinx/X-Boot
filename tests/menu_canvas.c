@@ -21,12 +21,12 @@ static void check(int w, int h, enum xb_pixel_format format)
 	int n = format == XB_RGB565 ? 2 : 4;
 	size_t stride = w * n + 31, size = stride * h;
 	unsigned char *storage = malloc(size + 128), *expected = malloc(size);
-	struct xb_canvas c = { storage + 64, size, stride, w, h, format, NULL };
+	struct xb_canvas c = { storage + 64, size, stride, w, h, format, NULL, 0, 0 };
 	assert(storage && expected);
 	memset(storage, 0xa5, size + 128);
 	assert(xb_canvas_valid(&c));
 	/* Roles never depend on command/title strings; icon ink stays in its box. */
-	for (int role = XB_ROLE_XEINOS; role <= XB_ROLE_GENERIC; role++) {
+	for (int role = XB_ROLE_XEINOS; role <= XB_ROLE_SETTINGS; role++) {
 		int side = w == 320 ? 8 : 52, cx = w / 2, cy = h / 2;
 		memcpy(expected, c.pixels, size);
 		xb_canvas_icon(&c, role, cx, cy, side, 0xff843eU);
@@ -43,6 +43,9 @@ static void check(int w, int h, enum xb_pixel_format format)
 	assert(xb_menu_entry_role(5, 6) == XB_ROLE_EXIT);
 	assert(xb_menu_entry_role(5, 7) == XB_ROLE_FASTBOOT);
 	assert(xb_menu_entry_role(7, 8) == XB_ROLE_EXIT);
+	assert(xb_menu_entry_role(8, 11) == XB_ROLE_RECOVERY);
+	assert(xb_menu_entry_role(9, 11) == XB_ROLE_SETTINGS);
+	assert(xb_menu_entry_role(10, 11) == XB_ROLE_EXIT);
 	assert(xb_menu_entry_role(-1, 6) == XB_ROLE_GENERIC);
 	menu(&c, 0); memcpy(expected, c.pixels, size);
 	/* Actual incremental selection path must equal a fresh complete frame. */
@@ -69,6 +72,16 @@ static void check(int w, int h, enum xb_pixel_format format)
 	menu(&c, 0);
 	/* Returning/reselecting must erase every previous highlight/transition. */
 	assert(!memcmp(expected, c.pixels, size));
+	/* Expanded firmware menu and a settings page must respect FB/padding bounds. */
+	for (int count = 9; count <= XB_MAX_ENTRIES; count++) {
+		xb_canvas_frame(&c, count - 2, count);
+		if (w == 1080 && h == 2400) {
+			struct xb_region last = xb_canvas_entry_region(&c, count - 2, count);
+			assert(last.y + last.height < xb_canvas_countdown_region(&c).y);
+		}
+		for (int i = 0; i < count; i++)
+			xb_canvas_entry(&c, i, "Settings", count - 2, count);
+	}
 	for (int i = 0; i < 64; i++) {
 		assert(storage[i] == 0xa5);
 		assert(storage[64 + size + i] == 0xa5);

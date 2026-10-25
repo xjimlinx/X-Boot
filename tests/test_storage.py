@@ -1,0 +1,73 @@
+"""Host regressions compile actual storage/UFS policy with ASAN and UBSAN."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from storage_patch import patch_qcom_ufs
+from bind_stores import bind, properties
+from test_repack_xboot import fit
+import libfdt
+
+
+class StorageTest(unittest.TestCase):
+    def test_actual_close_failure_stays_latched(self):
+        source = (ROOT / "src/xboot_storage.c").read_text()
+        functions = source[source.index("static bool xb_storage_opened"):
+                           source.index("static int xb_storage_open(void)")]
+        harness = (ROOT / "tests/storage_close.c").read_text().replace("/* STORAGE_CLOSE */", functions)
+        with tempfile.TemporaryDirectory(prefix="xboot-storage-close-") as work:
+            source, binary = Path(work) / "close.c", Path(work) / "close"
+            source.write_text(harness)
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-no-pie", str(source),
+                            "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+    def test_bind_preserves_fallback_and_rejects_ambiguous_input(self):
+        blob = fit()
+        values = {"android": "11111111-2222-4333-8444-555555555555",
+                  "linux": "66666666-7777-4888-8999-AAAAAAAAAAAA"}
+        out = bind(blob, values)
+        before, after = libfdt.Fdt(blob), libfdt.Fdt(out)
+        for name in ("images", "configurations"):
+            self.assertEqual(properties(before, before.path_offset('/' + name)),
+                             properties(after, after.path_offset('/' + name)))
+        self.assertEqual(after.getprop(after.path_offset('/xboot-stores/linux'),
+                                       'partuuid').as_str(), values['linux'].lower())
+        for bad in ({}, {"other": values['linux']}, {"linux": "bad"},
+                    {"linux": values['linux'] + "0"},
+                    {"android": values['linux'], "linux": values['linux'].lower()}):
+            with self.assertRaises(ValueError):
+                bind(blob, bad)
+        with self.assertRaises(ValueError):
+            bind(out, values)
+
+    def test_native_bounds_and_ufs_quiescence(self):
+        registers = (ROOT / "external/u-boot/drivers/ufs/ufshci.h").read_text()
+        registers = registers[registers.index("/* UFSHCI Registers */"):
+                              registers.index("/* Controller capability masks */")]
+        harness = (ROOT / "tests/storage.c").read_text().replace("/* UFSHCI_REGISTERS */", registers)
+        with tempfile.TemporaryDirectory(prefix="xboot-storage-") as work:
+            source, binary = Path(work) / "storage.c", Path(work) / "storage"
+            source.write_text(harness)
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-no-pie", "-I", str(ROOT / "src"),
+                            str(source), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+    def test_patch_refuses_a_different_driver(self):
+        original = subprocess.check_output(["git", "-C", str(ROOT / "external/u-boot"),
+            "show", "HEAD:drivers/ufs/ufs-qcom.c"], text=True)
+        patched = patch_qcom_ufs(original)
+        self.assertIn(".remove\t\t= xboot_qcom_ufs_remove", patched)
+        for bad in ("", patched, original.replace("ufs_qcom_probe,", "other_probe,")):
+            with self.assertRaises(ValueError):
+                patch_qcom_ufs(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

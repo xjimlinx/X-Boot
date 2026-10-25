@@ -14,6 +14,7 @@
 #include <stdio_dev.h>
 #include <sysreset.h>
 #include <time.h>
+#include <video.h>
 #include <dm.h>
 #include <dm/device-internal.h>
 #include <dm/uclass.h>
@@ -29,7 +30,9 @@
 #include "xboot_ddr.h"
 #include "xboot_keys.h"
 #include "xboot_menu.h"
+#include "xboot_settings.h"
 #include "xboot_usb_state.h"
+#include "xboot_storage.h"
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -43,6 +46,8 @@ struct xb_entry {
 	const char *args, *slot;
 	bool gzip;
 };
+
+static bool xb_reset_pending;
 
 /* Stop gadget DMA before handing hardware ownership to the selected kernel. */
 static int xb_usb_stop(void)
@@ -368,9 +373,23 @@ static int xb_boot(const void *fit, const char *name)
 	ulong old_daif;
 	int ret;
 	bool kr = false, rr = false, dr = false;
+	bool quiet = xb_settings_quiet(), was_silent = gd->flags & GD_FLG_SILENT;
 
-	if (xb_entry(fit, name, &entry) || xb_args(name, &entry, args))
+	if (xb_reset_pending) {
+		puts("X-Boot: reset watchdog state uncertain; OS handoff refused\n");
 		return CMD_RET_FAILURE;
+	}
+	if (!xb_storage_safe()) {
+		puts("X-Boot: storage state uncertain; OS handoff refused\n");
+		return CMD_RET_FAILURE;
+	}
+	if (quiet) gd->flags |= GD_FLG_SILENT;
+	if (xb_entry(fit, name, &entry) || xb_args(name, &entry, args) ||
+	    xb_settings_bootargs(args, sizeof(args))) {
+		if (!was_silent) gd->flags &= ~GD_FLG_SILENT;
+		puts("X-Boot: entry verification / boot arguments failed\n");
+		return CMD_RET_FAILURE;
+	}
 	/* Respect the selected OS's static firmware carveouts before allocating. */
 	boot_fdt_add_mem_rsv_regions((void *)entry.fdt);
 	if (lmb_alloc_mem(LMB_MEM_ALLOC_MAX, SZ_2M, &kernel,
@@ -424,6 +443,11 @@ static int xb_boot(const void *fit, const char *name)
 		free(old_args);
 		goto fail;
 	}
+	if (xb_settings_record(name)) {
+		env_set("bootargs", old_args);
+		free(old_args);
+		goto fail;
+	}
 	/* booti handles cache/DMA cleanup, FDT memory fixups and ARM64 x0 handoff. */
 	snprintf(cmd, sizeof(cmd), "booti %lx %llx:%zx %llx", load, rd,
 		 entry.ramdisk_len, dt);
@@ -446,6 +470,7 @@ static int xb_boot(const void *fit, const char *name)
 	free(old_args);
 	printf("X-Boot: %s handoff returned (%d)\n", name, ret);
 fail:
+	if (!was_silent) gd->flags &= ~GD_FLG_SILENT;
 	if (dr)
 		lmb_free(dt, entry.fdt_len + XB_FDT_PAD, LMB_NONE);
 	if (rr)
@@ -456,26 +481,107 @@ fail:
 	return CMD_RET_FAILURE;
 }
 
+/* Selector FIT is the binding authority; never infer a partition from a name. */
+static int xb_store_entry(const void *fallback, const char *name,
+			  struct xb_storage_image *image)
+{
+	struct xb_entry baseline, entry;
+	const char *uuid, *target;
+	char args[XB_ARGS];
+	int stores, node, configs, count = 0, child, ret, close_ret;
+
+	memset(image, 0, sizeof(*image));
+	stores = fdt_path_offset(fallback, "/xboot-stores");
+	if (stores == -FDT_ERR_NOTFOUND)
+		return -ENODATA;
+	if (stores < 0)
+		return -EINVAL;
+	node = fdt_subnode_offset(fallback, stores, name);
+	if (node == -FDT_ERR_NOTFOUND)
+		return -ENODATA;
+	if (node < 0)
+		return -EINVAL;
+	uuid = xb_string(fallback, node, "partuuid");
+	if (!uuid || xb_entry(fallback, name, &baseline))
+		return -EINVAL;
+	/* Establish the accepted platform carveouts before any storage DMA. */
+	boot_fdt_add_mem_rsv_regions((void *)baseline.fdt);
+	ret = xb_storage_load(uuid, name, image);
+	close_ret = xb_storage_close();
+	if (close_ret)
+		return close_ret; /* retain buffers if DMA may still reference them */
+	if (ret)
+		return ret;
+	target = xb_string(image->fit, 0, "xboot,target");
+	if (!target || strcmp(target, IS_ENABLED(CONFIG_XBOOT_QEMU_TEST) ?
+			      "qemu,virt" : "oneplus,instantnoodle"))
+		return -EINVAL;
+	configs = fdt_path_offset(image->fit, "/configurations");
+	if (configs < 0)
+		return -EINVAL;
+	fdt_for_each_subnode(child, image->fit, configs)
+		count++;
+	if (count != 1 || xb_entry(image->fit, name, &entry) ||
+	    (!strcmp(name, "android") && strcmp(entry.slot, baseline.slot)) ||
+	    xb_args(name, &entry, args))
+		return -EINVAL;
+	printf("X-Boot: independent %s store verified; storage stopped\n", name);
+	return 0;
+}
+
+static int xb_boot_selected(const void *fallback, const char *name, bool check)
+{
+	struct xb_storage_image image;
+	int ret = xb_store_entry(fallback, name, &image);
+
+	if (!xb_storage_safe()) {
+		puts("X-Boot: storage state uncertain; OS handoff refused\n");
+		return CMD_RET_FAILURE;
+	}
+	if (ret) {
+		xb_storage_release(&image);
+		if (check) {
+			printf("X-Boot: independent %s store check failed (%d)\n", name, ret);
+			return CMD_RET_FAILURE;
+		}
+		if (ret != -ENODATA)
+			printf("X-Boot: independent %s store rejected (%d); using embedded fallback\n",
+			       name, ret);
+		return xb_boot(fallback, name);
+	}
+	ret = check ? CMD_RET_SUCCESS : xb_boot(image.fit, name);
+	xb_storage_release(&image);
+	/* A returned kernel handoff is a failure, not a reason to boot twice. */
+	return ret;
+}
+
 static bool xb_menu_running, xb_menu_return;
 
 /* The outer command owns the loop; result actions never recurse into bootmenu. */
 static int xb_menu_loop(void)
 {
-	const char *value = env_get("xboot_menu_delay");
-	int delay = value ? simple_strtol(value, NULL, 10) : 15;
+	int delay = xb_settings_active() ? -1 : xb_settings_delay();
 	int ret;
 
 	if (xb_menu_running)
 		return CMD_RET_FAILURE;
-	if (delay < -1 || delay > 3600)
-		delay = 15;
 	xb_menu_running = true;
 	do {
 		xb_menu_return = false;
+		if (xb_settings_prepare()) {
+			ret = CMD_RET_FAILURE;
+			break;
+		}
 		ret = run_commandf("bootmenu %d", delay);
+		/* Esc / upstream Exit in settings returns to the main page. */
+		if (xb_settings_active() && !xb_menu_return) {
+			if (xb_settings_close()) { ret = CMD_RET_FAILURE; break; }
+			xb_menu_return = true;
+		}
 		/* A user returning from a result page has already interrupted boot. */
 		delay = -1;
 	} while (xb_menu_return);
+	if (xb_settings_close()) ret = CMD_RET_FAILURE;
 	xb_menu_running = false;
 	return ret;
 }
@@ -574,56 +680,95 @@ static int xb_menu_report(const char *action)
 }
 
 /*
- * Return to the vendor bootloader's fastboot by setting the PMIC PON reboot-mode
- * spare bits and warm-resetting, exactly like Linux "reboot bootloader" does.
- * This is a single PMIC register write over SPMI: no partition, A/B metadata or
- * persistent store is modified. Values come from the mainline OP8 tree
- * (qcom,pm8998-pon, GEN2 reason shift 1; mode-bootloader = 0x2).
+ * Vendor boot-mode request via PM8150 GEN2 PON. Reason encodings match the
+ * working OP8 msm-poweroff / qpnp-power-on source. No BCB or slot writes.
+ * The APSS watchdog reset and ABL routing still need hardware validation.
  */
-#if CONFIG_IS_ENABLED(DM_PMIC)
 #define XB_PON_BASE		0x0800
 #define XB_PON_SOFT_RB_SPARE	0x8f
 #define XB_PON_REASON_SHIFT	1
 #define XB_PON_REASON_MASK	0xfe
 #define XB_PON_MODE_BOOTLOADER	0x2
+#define XB_PON_MODE_RECOVERY	0x1
 
-/* Write the PON soft-reboot spare bits (already shifted, 0 clears them). */
-static int xb_pon_spare(unsigned int bits)
+#if CONFIG_IS_ENABLED(DM_PMIC)
+
+static struct udevice *xb_pon_pmic(void)
 {
 	ofnode node = ofnode_path("/soc@0/spmi@c440000/pmic@0");
 	struct udevice *pmic;
-	int val, ret;
+	int ret;
 
 	ret = uclass_find_device_by_ofnode(UCLASS_PMIC, node, &pmic);
 	if (ret) {
 		printf("X-Boot: PMIC not found (%d)\n", ret);
-		return -1;
+		return NULL;
 	}
 	if (!device_active(pmic)) {
 		ret = device_probe(pmic);
 		if (ret) {
 			printf("X-Boot: PMIC probe failed (%d)\n", ret);
-			return -1;
+			return NULL;
 		}
 	}
+	return pmic;
+}
+
+/* Write the PON soft-reboot spare bits, then read back to confirm it stuck. */
+static int xb_pon_spare(unsigned int bits, unsigned int *previous)
+{
+	struct udevice *pmic = xb_pon_pmic();
+	int val, ret, back;
+
+	if (!pmic)
+		return -1;
 	val = pmic_reg_read(pmic, XB_PON_BASE + XB_PON_SOFT_RB_SPARE);
 	if (val < 0) {
 		printf("X-Boot: PON read failed (%d)\n", val);
 		return -1;
 	}
+	if (previous) *previous = val & XB_PON_REASON_MASK;
 	val = (val & ~XB_PON_REASON_MASK) | ((int)bits & XB_PON_REASON_MASK);
 	ret = pmic_reg_write(pmic, XB_PON_BASE + XB_PON_SOFT_RB_SPARE, val);
 	if (ret) {
 		printf("X-Boot: PON write failed (%d)\n", ret);
 		return -1;
 	}
+	back = pmic_reg_read(pmic, XB_PON_BASE + XB_PON_SOFT_RB_SPARE);
+	printf("X-Boot: PON spare write 0x%x read-back %d\n", val & 0xff, back);
+	if (back < 0 || (back & XB_PON_REASON_MASK) != (val & XB_PON_REASON_MASK)) {
+		puts("X-Boot: PON read-back failed; reset refused\n");
+		return -EIO;
+	}
 	return 0;
 }
+
+static void xb_pon_dump(void)
+{
+	static const unsigned regs[] = { 0x04, 0x05, 0x08, XB_PON_SOFT_RB_SPARE };
+	struct udevice *pmic = xb_pon_pmic();
+	unsigned i;
+
+	if (!pmic) {
+		puts("X-Boot probe: PON PMIC unavailable\n");
+		return;
+	}
+	printf("X-Boot probe: PON regs");
+	for (i = 0; i < ARRAY_SIZE(regs); i++)
+		printf(" %02x=%d", regs[i], pmic_reg_read(pmic, XB_PON_BASE + regs[i]));
+	puts("\n");
+}
 #else
-static int xb_pon_spare(unsigned int bits)
+static int xb_pon_spare(unsigned int bits, unsigned int *previous)
 {
 	(void)bits;
+	(void)previous;
 	return -1;
+}
+
+static void xb_pon_dump(void)
+{
+	puts("X-Boot probe: PON unavailable (no DM_PMIC)\n");
 }
 #endif
 
@@ -699,35 +844,121 @@ static int xb_shutdown(void)
 }
 
 /*
- * Warm reset through the QCOM APSS watchdog: qcom_wdt_reset() writes WDT_RST=1,
- * resetting the AP while the PMIC stays powered, so the PON soft-reboot reason
- * set by the caller survives into the vendor ABL. A cold PS_HOLD reset drops it.
+ * Do not use wdt_expire_now(): its generic fallback hangs forever if the
+ * hardware does not reset. Wait without scheduling/feed callbacks, then
+ * positively stop the watchdog before rolling back PON and restoring USB.
+ * Do not fall back to a cold PS_HOLD reset for vendor-mode requests.
  */
-static int xb_warm_reset(void)
+static struct udevice *xb_reboot_watchdog(void)
 {
 	struct udevice *dev;
 
 	for (uclass_first_device(UCLASS_WDT, &dev); dev;
 	     uclass_next_device(&dev))
 		if (dev->driver && !strcmp(dev->driver->name, "qcom_wdt"))
-			return wdt_reset(dev);
-	return -1;
+			return dev;
+	return NULL;
 }
 
-static int xb_fastboot_reboot(void)
+static int xb_vendor_reboot(const char *mode, unsigned int reason)
 {
-	/* The OnePlus ABL selects fastboot from the PMIC PON reboot reason
-	 * (CheckPMICRebootReason); it does not read the misc BCB. Write the
-	 * mainline mode-bootloader value, then warm-reset so it survives. */
-	if (xb_pon_spare(XB_PON_MODE_BOOTLOADER << XB_PON_REASON_SHIFT)) {
-		puts("X-Boot: cannot request fastboot (PON write failed)\n");
+	struct udevice *dev = xb_reboot_watchdog();
+	unsigned int previous = ~0U;
+	int ret, stop_ret;
+
+	if (!dev) {
+		puts("X-Boot: vendor-mode reset unavailable (no QCOM watchdog)\n");
 		return CMD_RET_FAILURE;
 	}
-	puts("X-Boot: requesting vendor fastboot (PON); warm reset\n");
+	ret = xb_usb_stop();
+	if (ret) {
+		xb_usb_resume();
+		printf("X-Boot: USB stop failed (%d); reset refused\n", ret);
+		return CMD_RET_FAILURE;
+	}
+	ret = xb_pon_spare(reason << XB_PON_REASON_SHIFT, &previous);
+	if (ret) {
+		/* A mismatch may follow a completed write; restore the previous reason. */
+		if (previous != ~0U && xb_pon_spare(previous, NULL))
+			puts("X-Boot: PON rollback failed; inspect PON before a later reboot\n");
+		xb_usb_resume();
+		return CMD_RET_FAILURE;
+	}
+	printf("X-Boot: requesting vendor %s; bounded APSS watchdog reset\n", mode);
 	udelay(20000);
-	if (xb_warm_reset())
-		xb_reset_hardware();	/* PSCI then PSHOLD fallback */
-	return CMD_RET_SUCCESS;	/* not reached if the reset fires */
+	ret = wdt_start(dev, 128, 0);
+	if (!ret)
+		/* udelay()/mdelay() schedule cyclic watchdog feeding; avoid them. */
+		__udelay(200000);
+	/* A real reset never reaches here. Even start errors may be partial. */
+	stop_ret = wdt_stop(dev);
+	if (stop_ret) {
+		xb_reset_pending = true;
+		printf("X-Boot: watchdog stop failed (%d); keep reset reason, require hardware reset\n",
+		       stop_ret);
+		return CMD_RET_FAILURE;
+	}
+	if (xb_pon_spare(previous, NULL))
+		puts("X-Boot: PON rollback failed; inspect PON before a later reboot\n");
+	xb_usb_resume();
+	printf("X-Boot: %s reset did not occur (start=%d); request failed\n", mode, ret);
+	return CMD_RET_FAILURE;
+}
+
+/* Read-only capability/state survey for fastboot, A/B, reset and display work. */
+static void xb_probe(void)
+{
+	static const char *const compat[] = {
+		"qcom,pshold", "qcom,kpss-wdt", "qcom,gcc-sm8250",
+		"qcom,pm8998-pon", "qcom,sm8250-qmp-ufs-phy",
+	};
+	int chosen = fdt_path_offset(gd->fdt_blob, "/chosen");
+	const char *args = chosen >= 0 ? xb_string(gd->fdt_blob, chosen, "bootargs") : NULL;
+	ulong start = xb_cell(gd->fdt_blob, chosen, "linux,initrd-start");
+	ulong end = xb_cell(gd->fdt_blob, chosen, "linux,initrd-end");
+	struct udevice *dev;
+	struct video_priv *vp;
+	int i;
+
+	printf("X-Boot probe: chosen=%s\n", chosen >= 0 ? "present" : "absent");
+	printf("X-Boot probe: bootargs=%s\n", args ? args : "absent");
+	printf("X-Boot probe: initrd=%lx-%lx size=%lu\n",
+	       start, end, end > start ? end - start : 0);
+	printf("X-Boot probe: DRAM");
+	for (i = 0; i < CONFIG_NR_DRAM_BANKS; i++) {
+		if (!gd->bd->bi_dram[i].size)
+			continue;
+		printf(" %llx+%llx",
+		       (unsigned long long)gd->bd->bi_dram[i].start,
+		       (unsigned long long)gd->bd->bi_dram[i].size);
+	}
+	puts("\n");
+	printf("X-Boot probe: sysreset");
+	for (uclass_find_first_device(UCLASS_SYSRESET, &dev); dev;
+	     uclass_find_next_device(&dev))
+		printf(" %s", dev->driver ? dev->driver->name : "?");
+	puts("\n");
+	printf("X-Boot probe: wdt");
+	for (uclass_find_first_device(UCLASS_WDT, &dev); dev;
+	     uclass_find_next_device(&dev))
+		printf(" %s", dev->driver ? dev->driver->name : "?");
+	puts("\n");
+	printf("X-Boot probe: nodes");
+	for (i = 0; i < ARRAY_SIZE(compat); i++)
+		printf(" %s=%c", compat[i],
+		       ofnode_valid(ofnode_by_compatible(ofnode_null(), compat[i])) ? 'y' : 'n');
+	puts("\n");
+	if (!uclass_find_first_device(UCLASS_VIDEO, &dev) && dev) {
+		vp = dev_get_uclass_priv(dev);
+		printf("X-Boot probe: video driver=%s active=%d fb=%p size=%d %dx%d bpp=%d stride=%d fmt=%d\n",
+		       dev->driver ? dev->driver->name : "?", device_active(dev),
+		       vp ? vp->fb : NULL, vp ? vp->fb_size : 0, vp ? vp->xsize : 0,
+		       vp ? vp->ysize : 0, vp ? vp->bpix : 0, vp ? vp->line_length : 0,
+		       vp ? vp->format : 0);
+	} else {
+		puts("X-Boot probe: video unavailable\n");
+	}
+	xb_pon_dump();
 }
 
 static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
@@ -738,6 +969,17 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 
 	if (argc == 2 && !strcmp(argv[1], "menu"))
 		return xb_menu_loop();
+	if (argc == 2 && !strcmp(argv[1], "settings")) {
+		if (xb_settings_open()) return CMD_RET_FAILURE;
+		if (!xb_menu_running) return xb_menu_loop();
+		xb_menu_return = true;
+		return CMD_RET_SUCCESS;
+	}
+	if (argc == 3 && !strcmp(argv[1], "setting")) {
+		int ret = xb_settings_action(argv[2]);
+		xb_menu_return = xb_settings_active() || !strcmp(argv[2], "back");
+		return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+	}
 	if (argc == 2 && (!strcmp(argv[1], "menu-check") || !strcmp(argv[1], "menu-list")))
 		return xb_menu_report(argv[1]);
 	if (argc == 2 && !strcmp(argv[1], "menu-console")) {
@@ -747,13 +989,19 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 		return CMD_RET_SUCCESS;
 	}
 	if (argc == 2 && !strcmp(argv[1], "fastboot"))
-		return xb_fastboot_reboot();
+		return xb_vendor_reboot("fastboot", XB_PON_MODE_BOOTLOADER);
+	if (argc == 2 && !strcmp(argv[1], "recovery"))
+		return xb_vendor_reboot("recovery", XB_PON_MODE_RECOVERY);
 	if (argc == 2 && !strcmp(argv[1], "reboot"))
 		return xb_reboot();
 	if (argc == 2 && !strcmp(argv[1], "shutdown"))
 		return xb_shutdown();
 	if (argc == 2 && !strcmp(argv[1], "keys"))
 		return xb_keys_dump();
+	if (argc == 2 && !strcmp(argv[1], "probe")) {
+		xb_probe();
+		return CMD_RET_SUCCESS;
+	}
 	if (argc == 2 && !strcmp(argv[1], "usb-state")) {
 		printf("X-Boot USB: ACM initialization status=%d\n",
 		       xboot_usb_acm_last_start());
@@ -787,25 +1035,31 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 	}
 	if (argc < 2 || argc > 3)
 		return CMD_RET_USAGE;
-	if (strcmp(argv[1], "check") && strcmp(argv[1], "list") && strcmp(argv[1], "boot"))
+	if (strcmp(argv[1], "check") && strcmp(argv[1], "list") &&
+	    strcmp(argv[1], "boot") && strcmp(argv[1], "store-check"))
 		return CMD_RET_USAGE;
-	if ((!strcmp(argv[1], "boot") && (argc != 3 ||
+	if (((!strcmp(argv[1], "boot") || !strcmp(argv[1], "store-check")) && (argc != 3 ||
 	    (strcmp(argv[2], "linux") && strcmp(argv[2], "android")))) ||
-	    (strcmp(argv[1], "boot") && argc != 2))
+	    (strcmp(argv[1], "boot") && strcmp(argv[1], "store-check") && argc != 2))
 		return CMD_RET_USAGE;
 	if (xb_bundle(&fit, &size))
 		return CMD_RET_FAILURE;
 	if (!strcmp(argv[1], "boot"))
-		return xb_boot(fit, argv[2]);
+		return xb_boot_selected(fit, argv[2], false);
+	if (!strcmp(argv[1], "store-check"))
+		return xb_boot_selected(fit, argv[2], true);
 	return xb_check_entries(fit, states);
 }
 
 U_BOOT_CMD(xboot, 3, 0, do_xboot, "X-Boot Linux / Android boot manager",
 	   "discover - find FIT in the ABL-provided initrd\n"
 	   "xboot menu - selection page; result pages return without nesting\n"
-	   "xboot fastboot - set PMIC reboot mode and reset to the vendor fastboot\n"
+	   "xboot fastboot | recovery - PON request + watchdog reset to vendor mode\n"
+	   "xboot settings - session-only default/delay/quiet/remember/graphics\n"
 	   "xboot reboot | shutdown - reset or power off the device\n"
 	   "xboot keys | usb-state - read-only hardware diagnostics\n"
+	   "xboot probe - read-only capability/state survey (chosen/reset/video/PON)\n"
 	   "xboot usb-stop | usb-resume - debug USB ownership without booting\n"
 	   "xboot list | check - validate bounded boot bundle\n"
+	   "xboot store-check linux | android - read and verify a bound independent store\n"
 	   "xboot boot linux | android - verify and hand off to an ARM64 kernel");

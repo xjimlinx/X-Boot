@@ -28,15 +28,26 @@ def patch_bootmenu(source):
             '\tmenu = entry->menu;\n#if IS_ENABLED(CONFIG_CMD_XBOOT)\n'
             '\txb_menu_frame(menu->active, menu->count);\n#endif\n')
     replace('\tmenu_default_set(menu, "0");\n',
-            '\tmenu_default_set(menu, "0");\n#if IS_ENABLED(CONFIG_CMD_XBOOT)\n'
-            '\txb_menu_begin(bootmenu->count);\n#endif\n')
+            '#if IS_ENABLED(CONFIG_CMD_XBOOT)\n'
+            '\t{\n\t\tchar key[12];\n'
+            '\t\tsnprintf(key, sizeof(key), "%d", bootmenu->active);\n'
+            '\t\tmenu_default_set(menu, key);\n\t}\n'
+            '\txb_menu_begin(bootmenu->count);\n'
+            '#else\n\tmenu_default_set(menu, "0");\n#endif\n')
+    # Upstream delay=0 bypasses menu_create and always boots entry zero.
+    replace('\t\toption = bootmenu_getoption(0);\n',
+            '#if IS_ENABLED(CONFIG_CMD_XBOOT)\n'
+            '\t\toption = bootmenu_getoption(xb_settings_default_index());\n'
+            '#else\n\t\toption = bootmenu_getoption(0);\n#endif\n')
+    replace('#include "xboot_menu.h"',
+            '#include "xboot_menu.h"\n#include "xboot_settings.h"')
     replace('\tif (title && command) {\n',
             '#if IS_ENABLED(CONFIG_CMD_XBOOT)\n\txb_menu_end(title);\n#endif\n'
             '\tif (title && command) {\n')
     replace('\t\tcase BKEY_SHORTCUT:\n',
             '\t\tcase BKEY_SHORTCUT:\n#if IS_ENABLED(CONFIG_CMD_XBOOT)\n'
             '\t\t\t/* c/C is the explicit rescue-console entry, without ENTER. */\n'
-            '\t\t\tif (cch->shortcut_key == 11 && menu->count > 5)\n'
+            '\t\t\tif (cch->shortcut_key == 11 && menu->count > 5 && !xb_settings_active())\n'
             '\t\t\t\tcch->shortcut_key = 4;\n#endif\n')
     # Escape, Ctrl-C and 0 reach upstream's final console entry; prevent
     # CONFIG_BOOT_RETRY from sending that rescue console straight back to menu.

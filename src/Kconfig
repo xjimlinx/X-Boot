@@ -14,3 +14,14 @@ config XBOOT_QEMU_TEST
 	help
 	  Test-only: allow qemu,virt FITs. Android orange/slot guards still apply.
 	  Never enable in a phone build.
+
+config XBOOT_STORAGE
+	bool "Read independent raw FIT stores bound by GPT UUID"
+	depends on CMD_XBOOT && BLK && PARTITIONS && EFI_PARTITION && PARTITION_UUIDS
+	depends on DM_DEVICE_REMOVE
+	help
+	  Opt-in read-only loader. The embedded selector FIT must explicitly bind
+	  each OS to a GPT PARTUUID and its xboot_android/xboot_linux label. An
+	  absent binding never probes storage. Failed validation uses the embedded
+	  fallback only after controller shutdown succeeds. No partition writes,
+	  updater, automatic rollback metadata or A/B OTA integration is provided.

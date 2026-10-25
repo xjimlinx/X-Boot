@@ -1,0 +1,1652 @@
+From 865a4da16e03b3601390d99d98a296f26e9e0e79 Mon Sep 17 00:00:00 2001
+From: X-Boot integration <xboot@localhost>
+Date: Mon, 12 Oct 2026 02:19:16 +0800
+Subject: [PATCH 2/3] X-Boot: integrate OP8 runtime, USB, keys and Qualcomm
+ platform fixes
+
+---
+ arch/arm/mach-snapdragon/board.c              |   8 +
+ arch/arm/mach-snapdragon/xboot_ddr.h          |  17 ++
+ arch/arm/mach-snapdragon/xboot_runtime.h      | 189 +++++++++++++++++
+ cmd/bootmenu.c                                |  45 ++++-
+ common/menu.c                                 |   9 +
+ drivers/clk/Makefile                          |   2 +
+ drivers/clk/clk-stub.c                        |   1 -
+ drivers/clk/xboot-rpmh-cxo.c                  | 100 +++++++++
+ drivers/gpio/qcom_pmic_gpio.c                 | 191 ++++++++++++++++--
+ drivers/phy/qcom/phy-qcom-snps-femto-v2.c     | 136 +++++++++++--
+ drivers/power/regulator/qcom-rpmh-regulator.c |   3 +
+ drivers/soc/qcom/rpmh-rsc.c                   | 100 +++++----
+ drivers/soc/qcom/rpmh.c                       |   2 +
+ drivers/spmi/spmi-msm.c                       |   6 +-
+ drivers/usb/dwc3/dwc3-generic.c               |  63 ++++++
+ drivers/usb/gadget/f_acm.c                    | 144 ++++++++-----
+ lib/lmb.c                                     |  15 ++
+ 17 files changed, 899 insertions(+), 132 deletions(-)
+ create mode 100644 arch/arm/mach-snapdragon/xboot_ddr.h
+ create mode 100644 arch/arm/mach-snapdragon/xboot_runtime.h
+ create mode 100644 drivers/clk/xboot-rpmh-cxo.c
+
+diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
+index 5fb3240a..ac588228 100644
+--- a/arch/arm/mach-snapdragon/board.c
++++ b/arch/arm/mach-snapdragon/board.c
+@@ -34,6 +34,7 @@
+ #include <time.h>
+ 
+ #include "qcom-priv.h"
++#include "xboot_runtime.h"
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -223,6 +224,13 @@ int board_fdt_blob_setup(void **fdtp)
+ 		panic("Internal FDT is invalid and no external FDT was provided! (fdt=%#llx)\n",
+ 		      (phys_addr_t)external_fdt);
+ 
++	if (IS_ENABLED(CONFIG_CMD_XBOOT) && internal_valid && external_valid &&
++	    !fdt_node_check_compatible(internal_fdt, 0, "oneplus,instantnoodle")) {
++		ret = xb_runtime_merge(internal_fdt, external_fdt);
++		if (ret)
++			panic("X-Boot runtime FDT import failed: %d\n", ret);
++	}
++
+ 	/* Prefer memory information from internal DT if it's present */
+ 	if (internal_valid)
+ 		ret = qcom_parse_memory(internal_fdt);
+diff --git a/arch/arm/mach-snapdragon/xboot_ddr.h b/arch/arm/mach-snapdragon/xboot_ddr.h
+new file mode 100644
+index 00000000..604ad9be
+--- /dev/null
++++ b/arch/arm/mach-snapdragon/xboot_ddr.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef XBOOT_DDR_H
++#define XBOOT_DDR_H
++/* ABL supplies this runtime property; downstream devbw depends on it. */
++static inline int xb_copy_ddr_type(void *target, const void *source)
++{
++	int len, dst;
++	const void *value = fdt_getprop(source, fdt_path_offset(source, "/memory"),
++				      "ddr_device_type", &len);
++	if (!value)
++		return len == -FDT_ERR_NOTFOUND ? 0 : len;
++	if (len != 4)
++		return -FDT_ERR_BADVALUE;
++	dst = fdt_path_offset(target, "/memory");
++	return dst < 0 ? dst : fdt_setprop(target, dst, "ddr_device_type", value, len);
++}
++#endif
+diff --git a/arch/arm/mach-snapdragon/xboot_runtime.h b/arch/arm/mach-snapdragon/xboot_runtime.h
+new file mode 100644
+index 00000000..a144e88b
+--- /dev/null
++++ b/arch/arm/mach-snapdragon/xboot_runtime.h
+@@ -0,0 +1,189 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef XBOOT_RUNTIME_H
++#define XBOOT_RUNTIME_H
++
++#ifdef XBOOT_RUNTIME_HOST
++#include <stdint.h>
++#include <string.h>
++#include <libfdt.h>
++#else
++#include <linux/libfdt.h>
++#include <linux/string.h>
++#endif
++#include <stdio.h>
++#include "xboot_ddr.h"
++
++/* No malloc and no fixed RAM map: called before driver-model relocation. */
++static unsigned long long xb_rt_number(const void *p, int len)
++{
++	const unsigned char *bytes = p;
++	unsigned long long value = 0;
++	int i;
++
++	if (len != 4 && len != 8)
++		return 0;
++	for (i = 0; i < len; i++)
++		value = (value << 8) | bytes[i];
++	return value;
++}
++
++static int xb_rt_cells(const void *fdt, int node)
++{
++	int len;
++	const fdt32_t *p = fdt_getprop(fdt, node, "#address-cells", &len);
++
++	if (!p || len != 4 || xb_rt_number(p, 4) != 2)
++		return -FDT_ERR_BADVALUE;
++	p = fdt_getprop(fdt, node, "#size-cells", &len);
++	return p && len == 4 && xb_rt_number(p, 4) == 2 ? 0 : -FDT_ERR_BADVALUE;
++}
++
++static int xb_runtime_merge(void *control, const void *firmware)
++{
++	const fdt64_t *banks, *reg;
++	const void *p;
++	const char *path;
++	unsigned long long start, end, base, size, pixels;
++	int memory, chosen, reserved, symbols, node, dst, len, bank_len, prop, ret, i, valid = 0;
++	int width, height, stride;
++	char name[40];
++
++	if (control == firmware || fdt_check_header(control) || fdt_check_header(firmware) ||
++	    fdt_totalsize(control) > 1024 * 1024 || fdt_totalsize(firmware) > 4 * 1024 * 1024 ||
++	    fdt_check_full(control, fdt_totalsize(control)) ||
++	    fdt_check_full(firmware, fdt_totalsize(firmware)) ||
++	    xb_rt_cells(control, 0) || xb_rt_cells(firmware, 0))
++		return -FDT_ERR_BADVALUE;
++	memory = fdt_path_offset(firmware, "/memory");
++	banks = fdt_getprop(firmware, memory, "reg", &bank_len);
++	if (!banks || bank_len < 16 || bank_len > 24 * 16 || bank_len % 16)
++		return -FDT_ERR_BADVALUE;
++	for (i = 0; i < bank_len / 8; i += 2) {
++		base = xb_rt_number(&banks[i], 8);
++		size = xb_rt_number(&banks[i + 1], 8);
++		if (base > ~0ULL - size)
++			return -FDT_ERR_BADVALUE;
++		valid += !!size;
++	}
++	if (!valid)
++		return -FDT_ERR_BADVALUE;
++	chosen = fdt_path_offset(firmware, "/chosen");
++	p = fdt_getprop(firmware, chosen, "linux,initrd-start", &len);
++	start = p ? xb_rt_number(p, len) : 0;
++	p = fdt_getprop(firmware, chosen, "linux,initrd-end", &len);
++	end = p ? xb_rt_number(p, len) : 0;
++	if (!start || end <= start || end - start > 96ULL * 1024 * 1024)
++		return -FDT_ERR_BADVALUE;
++	for (i = 0; i < bank_len / 8; i += 2) {
++		base = xb_rt_number(&banks[i], 8);
++		size = xb_rt_number(&banks[i + 1], 8);
++		if (start >= base && end <= base + size)
++			break;
++	}
++	if (i == bank_len / 8)
++		return -FDT_ERR_BADVALUE;
++	dst = fdt_path_offset(control, "/memory");
++	ret = fdt_setprop(control, dst, "reg", banks, bank_len);
++	if (ret)
++		return ret;
++
++	/* Preserve runtime/security metadata, keeping the internal console path. */
++	ret = xb_copy_ddr_type(control, firmware);
++	if (ret)
++		return ret;
++	fdt_for_each_property_offset(prop, firmware, chosen) {
++		p = fdt_getprop_by_offset(firmware, prop, &path, &len);
++		if (!p || len > 16384)
++			return -FDT_ERR_BADVALUE;
++		if (!strcmp(path, "stdout-path") || !strcmp(path, "linux,stdout-path"))
++			continue;
++		dst = fdt_path_offset(control, "/chosen");
++		ret = fdt_setprop(control, dst, path, p, len);
++		if (ret)
++			return ret;
++	}
++	if (prop != -FDT_ERR_NOTFOUND)
++		return prop;
++
++	reserved = fdt_path_offset(firmware, "/reserved-memory");
++	if (reserved < 0 || xb_rt_cells(firmware, reserved))
++		return -FDT_ERR_BADVALUE;
++	/* Reserve all static firmware ranges without binding downstream drivers. */
++	i = 0;
++	fdt_for_each_subnode(node, firmware, reserved) {
++		reg = fdt_getprop(firmware, node, "reg", &len);
++		if (!reg)
++			continue;
++		if (len < 16 || len % 16 || len > 4096)
++			return -FDT_ERR_BADVALUE;
++		/* Upstream reserves only the first reg tuple of each child. Split
++		 * tuples so every firmware carveout reaches its allocator. */
++		for (int j = 0; j < len / 8; j += 2) {
++			base = xb_rt_number(&reg[j], 8);
++			size = xb_rt_number(&reg[j + 1], 8);
++			if (base > ~0ULL - size || ++i > 128)
++				return -FDT_ERR_BADVALUE;
++			if (!size)
++				continue;
++			snprintf(name, sizeof(name), "xboot-abl-reserved-%d", i);
++			dst = fdt_path_offset(control, "/reserved-memory");
++			dst = fdt_add_subnode(control, dst, name);
++			if (dst < 0)
++				return dst;
++			ret = fdt_setprop(control, dst, "reg", &reg[j], 16);
++			if (!ret)
++				ret = fdt_setprop(control, dst, "no-map", NULL, 0);
++			if (ret)
++				return ret;
++		}
++	}
++	if (node != -FDT_ERR_NOTFOUND)
++		return node;
++	if (fdt_num_mem_rsv(firmware) > 128)
++		return -FDT_ERR_BADVALUE;
++	for (i = 0; i < fdt_num_mem_rsv(firmware); i++) {
++		uint64_t address, bytes;
++		ret = fdt_get_mem_rsv(firmware, i, &address, &bytes);
++		if (ret || address > ~0ULL - bytes)
++			return -FDT_ERR_BADVALUE;
++		ret = fdt_add_mem_rsv(control, address, bytes);
++		if (ret)
++			return ret;
++	}
++
++	/* Use ABL's actual panel allocation, never a guessed framebuffer address. */
++	symbols = fdt_path_offset(firmware, "/__symbols__");
++	path = fdt_getprop(firmware, symbols, "cont_splash", &len);
++	/* XeinOS / OP8 downstream names the same allocation cont_splash_memory. */
++	if (!path && len == -FDT_ERR_NOTFOUND)
++		path = fdt_getprop(firmware, symbols, "cont_splash_memory", &len);
++	if (!path || len < 2 || len > 256 || path[len - 1] ||
++	    (int)strlen(path) != len - 1)
++		return -FDT_ERR_BADVALUE;
++	node = fdt_path_offset(firmware, path);
++	reg = fdt_getprop(firmware, node, "reg", &len);
++	if (!reg || len != 16)
++		return -FDT_ERR_BADVALUE;
++	base = xb_rt_number(&reg[0], 8);
++	size = xb_rt_number(&reg[1], 8);
++	if (!base || !size || base > ~0ULL - size)
++		return -FDT_ERR_BADVALUE;
++	node = fdt_path_offset(control, "/chosen/framebuffer@9c000000");
++	p = fdt_getprop(control, node, "width", &len);
++	width = p && len == 4 ? xb_rt_number(p, len) : 0;
++	p = fdt_getprop(control, node, "height", &len);
++	height = p && len == 4 ? xb_rt_number(p, len) : 0;
++	p = fdt_getprop(control, node, "stride", &len);
++	stride = p && len == 4 ? xb_rt_number(p, len) : 0;
++	if (width != 1080 || height != 2400 || stride < width * 4 || stride > 16384)
++		return -FDT_ERR_BADVALUE;
++	pixels = (unsigned long long)stride * height;
++	if (size < pixels)
++		return -FDT_ERR_BADVALUE;
++	ret = fdt_setprop(control, node, "reg", reg, 16);
++	if (ret)
++		return ret;
++	node = fdt_path_offset(control, "/reserved-memory/framebuffer@9c000000");
++	return fdt_setprop(control, node, "reg", reg, 16);
++}
++#endif
+diff --git a/cmd/bootmenu.c b/cmd/bootmenu.c
+index d3108778..3e661dc8 100644
+--- a/cmd/bootmenu.c
++++ b/cmd/bootmenu.c
+@@ -16,6 +16,10 @@
+ #include <malloc.h>
+ #include <linux/delay.h>
+ #include <linux/string.h>
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++#include "xboot_menu.h"
++#include "xboot_settings.h"
++#endif
+ 
+ /* maximum bootmenu entries */
+ #define MAX_COUNT	99
+@@ -66,6 +70,9 @@ static void bootmenu_print_entry(void *data)
+ {
+ 	struct bootmenu_entry *entry = data;
+ 	int reverse = (entry->menu->active == entry->num);
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++	xb_menu_entry(entry->num, entry->title, entry->menu->active, entry->menu->count);
++#endif
+ 
+ 	/*
+ 	 * Move cursor to line where the entry will be drown (entry->num)
+@@ -115,10 +122,19 @@ static char *bootmenu_choice_entry(void *data)
+ 			/* no menu key selected, regenerate menu */
+ 			return NULL;
+ 		case BKEY_SHORTCUT:
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++			/* c/C is the explicit rescue-console entry, without ENTER. */
++			if (cch->shortcut_key == 11 && menu->count > 5 && !xb_settings_active())
++				cch->shortcut_key = 4;
++#endif
+ 			/* invalid shortcut, regenerate menu */
+ 			if (cch->shortcut_key >= menu->count - 1)
+ 				return NULL;
+ 			/* shortcut_key value for Exit is is -1 */
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++			if (cch->shortcut_key < 0)
++				env_set("bootretry", "-1");
++#endif
+ 			menu->active = cch->shortcut_key < 0 ? menu->count - 1 :
+ 							       cch->shortcut_key;
+ 			fallthrough;
+@@ -128,6 +144,9 @@ static char *bootmenu_choice_entry(void *data)
+ 				iter = iter->next;
+ 			return iter->key;
+ 		case BKEY_QUIT:
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++			env_set("bootretry", "-1");
++#endif
+ 			/* Quit by choosing the last entry */
+ 			iter = menu->first;
+ 			while (iter->next)
+@@ -478,11 +497,14 @@ static void menu_display_statusline(struct menu *m)
+ 		return;
+ 
+ 	menu = entry->menu;
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++	xb_menu_frame(menu->active, menu->count);
++#endif
+ 
+ 	printf(ANSI_CURSOR_POSITION, 1, 1);
+ 	puts(ANSI_CLEAR_LINE);
+ 	printf(ANSI_CURSOR_POSITION, 2, 3);
+-	puts("*** U-Boot Boot Menu ***");
++	puts("*** X-Boot ***");
+ 	puts(ANSI_CLEAR_LINE_TO_END);
+ 	printf(ANSI_CURSOR_POSITION, 3, 1);
+ 	puts(ANSI_CLEAR_LINE);
+@@ -530,7 +552,7 @@ static void handle_uefi_bootnext(void)
+  */
+ static enum bootmenu_ret bootmenu_show(int uefi, int delay)
+ {
+-	int cmd_ret;
++	int cmd_ret = CMD_RET_SUCCESS;
+ 	int init = 0;
+ 	void *choice = NULL;
+ 	char *title = NULL;
+@@ -547,7 +569,11 @@ static enum bootmenu_ret bootmenu_show(int uefi, int delay)
+ 
+ 	/* If delay is 0 do not create menu, just run first entry */
+ 	if (delay == 0) {
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++		option = bootmenu_getoption(xb_settings_default_index());
++#else
+ 		option = bootmenu_getoption(0);
++#endif
+ 		if (!option) {
+ 			puts("bootmenu option 0 was not found\n");
+ 			return BOOTMENU_RET_FAIL;
+@@ -579,7 +605,16 @@ static enum bootmenu_ret bootmenu_show(int uefi, int delay)
+ 	}
+ 
+ 	/* Default menu entry is always first */
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++	{
++		char key[12];
++		snprintf(key, sizeof(key), "%d", bootmenu->active);
++		menu_default_set(menu, key);
++	}
++	xb_menu_begin(bootmenu->count);
++#else
+ 	menu_default_set(menu, "0");
++#endif
+ 
+ 	puts(ANSI_CURSOR_HIDE);
+ 	puts(ANSI_CLEAR_CONSOLE);
+@@ -594,6 +629,9 @@ static enum bootmenu_ret bootmenu_show(int uefi, int delay)
+ 
+ 		/* last entry exits bootmenu */
+ 		if (iter->num == iter->menu->count - 1) {
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++			env_set("bootretry", "-1");
++#endif
+ 			ret = BOOTMENU_RET_QUIT;
+ 			goto cleanup;
+ 		}
+@@ -632,6 +670,9 @@ cleanup:
+ 		printf(ANSI_CURSOR_POSITION, 1, 1);
+ 	}
+ 
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++	xb_menu_end(title);
++#endif
+ 	if (title && command) {
+ 		debug("Starting entry '%s'\n", title);
+ 		free(title);
+diff --git a/common/menu.c b/common/menu.c
+index ae5afa14..5c5a6912 100644
+--- a/common/menu.c
++++ b/common/menu.c
+@@ -14,6 +14,9 @@
+ #include <watchdog.h>
+ 
+ #include "menu.h"
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++#include "../cmd/xboot_menu.h"
++#endif
+ 
+ #define ansi 1
+ 
+@@ -471,6 +474,9 @@ enum bootmenu_key bootmenu_autoboot_loop(struct bootmenu_data *menu,
+ 
+ 		if (ansi)
+ 			printf(ANSI_CURSOR_POSITION, menu->count + 5, 3);
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++		xb_menu_countdown(menu->delay);
++#endif
+ 		printf("Hit any key to stop autoboot: %d ", menu->delay);
+ 		for (i = 0; i < 100; ++i) {
+ 			if (!tstc()) {
+@@ -518,6 +524,9 @@ enum bootmenu_key bootmenu_autoboot_loop(struct bootmenu_data *menu,
+ 	if (ansi)
+ 		printf(ANSI_CURSOR_POSITION ANSI_CLEAR_LINE, menu->count + 5, 1);
+ 
++#if IS_ENABLED(CONFIG_CMD_XBOOT)
++	xb_menu_countdown(menu->delay);
++#endif
+ 	if (menu->delay == 0)
+ 		key = BKEY_SELECT;
+ 
+diff --git a/drivers/clk/Makefile b/drivers/clk/Makefile
+index 5f0c0d8a..f5e7fd52 100644
+--- a/drivers/clk/Makefile
++++ b/drivers/clk/Makefile
+@@ -61,3 +61,5 @@ obj-$(CONFIG_MACH_PIC32) += clk_pic32.o
+ obj-$(CONFIG_SANDBOX_CLK_CCF) += clk_sandbox_ccf.o
+ obj-$(CONFIG_SANDBOX) += clk_sandbox.o
+ obj-$(CONFIG_SANDBOX) += clk_sandbox_test.o
++
++obj-$(CONFIG_QCOM_RPMH) += xboot-rpmh-cxo.o
+diff --git a/drivers/clk/clk-stub.c b/drivers/clk/clk-stub.c
+index 117266ac..5ee04822 100644
+--- a/drivers/clk/clk-stub.c
++++ b/drivers/clk/clk-stub.c
+@@ -56,7 +56,6 @@ static const struct udevice_id stub_clk_ids[] = {
+ 	{ .compatible = "qcom,sc7280-rpmh-clk" },
+ 	{ .compatible = "qcom,sm6350-rpmh-clk" },
+ 	{ .compatible = "qcom,sm8150-rpmh-clk" },
+-	{ .compatible = "qcom,sm8250-rpmh-clk" },
+ 	{ .compatible = "qcom,sm8550-rpmh-clk" },
+ 	{ .compatible = "qcom,sm8650-rpmh-clk" },
+ 	{ }
+diff --git a/drivers/clk/xboot-rpmh-cxo.c b/drivers/clk/xboot-rpmh-cxo.c
+new file mode 100644
+index 00000000..8c1d36a9
+--- /dev/null
++++ b/drivers/clk/xboot-rpmh-cxo.c
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/* SM8250's two CXO references: Linux clk-rpmh bi_tcxo_div2, xo.lvl vote3.
++ * U-Boot changes only ACTIVE state. Retain the shared XO vote at handoff;
++ * a blind OFF would discard ABL's pre-existing APPS reference clock vote. */
++#include <clk-uclass.h>
++#include <clk.h>
++#include <dm.h>
++#include <soc/qcom/cmd-db.h>
++#include <soc/qcom/rpmh.h>
++#include <dt-bindings/clock/qcom,rpmh.h>
++
++struct xb_rpmh_cxo {
++	u32 address;
++	unsigned users[2];
++	ulong rate;
++	bool voted;
++};
++
++static int xb_cxo_enable(struct clk *clk)
++{
++	struct xb_rpmh_cxo *priv = dev_get_priv(clk->dev);
++	struct tcs_cmd cmd = { .addr = priv->address, .data = 3, .wait = 1 };
++	int ret;
++
++	if (clk->id > RPMH_CXO_CLK_A)
++		return -ENOTSUPP;
++	if (priv->users[clk->id] == ~0u)
++		return -EOVERFLOW;
++	if (!priv->voted) {
++		ret = rpmh_write(clk->dev, RPMH_ACTIVE_ONLY_STATE, &cmd, 1);
++		if (ret) {
++			printf("X-Boot RPMh CXO: xo.lvl vote3 failed (%d)\n", ret);
++			return ret;
++		}
++		priv->voted = true;
++	}
++	priv->users[clk->id]++;
++	return 0;
++}
++
++static int xb_cxo_disable(struct clk *clk)
++{
++	struct xb_rpmh_cxo *priv = dev_get_priv(clk->dev);
++
++	if (clk->id > RPMH_CXO_CLK_A)
++		return -ENOTSUPP;
++	if (priv->users[clk->id])
++		priv->users[clk->id]--;
++	return 0;
++}
++
++static ulong xb_cxo_get_rate(struct clk *clk)
++{
++	struct xb_rpmh_cxo *priv = dev_get_priv(clk->dev);
++
++	return clk->id <= RPMH_CXO_CLK_A ? priv->rate : (ulong)-ENOTSUPP;
++}
++
++static int xb_cxo_request(struct clk *clk)
++{
++	return clk->id <= RPMH_CXO_CLK_A ? 0 : -ENOTSUPP;
++}
++
++static int xb_cxo_probe(struct udevice *dev)
++{
++	struct xb_rpmh_cxo *priv = dev_get_priv(dev);
++	struct clk parent;
++	ulong rate;
++	int ret;
++
++	priv->address = cmd_db_read_addr("xo.lvl");
++	if (!priv->address)
++		return -ENODEV;
++	ret = clk_get_by_name(dev, "xo", &parent);
++	if (ret)
++		return ret;
++	rate = clk_get_rate(&parent);
++	if (IS_ERR_VALUE(rate) || !rate)
++		return IS_ERR_VALUE(rate) ? (long)rate : -EINVAL;
++	priv->rate = rate / 2;
++	return 0;
++}
++
++static const struct clk_ops xb_cxo_ops = {
++	.request = xb_cxo_request,
++	.enable = xb_cxo_enable,
++	.disable = xb_cxo_disable,
++	.get_rate = xb_cxo_get_rate,
++};
++
++static const struct udevice_id xb_cxo_ids[] = {
++	{ .compatible = "qcom,sm8250-rpmh-clk" }, { }
++};
++
++U_BOOT_DRIVER(xboot_rpmh_cxo) = {
++	.name = "xboot-rpmh-cxo", .id = UCLASS_CLK,
++	.of_match = xb_cxo_ids, .ops = &xb_cxo_ops,
++	.probe = xb_cxo_probe, .priv_auto = sizeof(struct xb_rpmh_cxo),
++	.flags = DM_FLAG_DEFAULT_PD_CTRL_OFF,
++};
+diff --git a/drivers/gpio/qcom_pmic_gpio.c b/drivers/gpio/qcom_pmic_gpio.c
+index 4458c55c..d5ed0350 100644
+--- a/drivers/gpio/qcom_pmic_gpio.c
++++ b/drivers/gpio/qcom_pmic_gpio.c
+@@ -37,7 +37,7 @@
+ #define REG_SUBTYPE_GPIO_LV_VIN2          0x12
+ #define REG_SUBTYPE_GPIO_MV_VIN3          0x13
+ 
+-#define REG_STATUS             0x08
++#define REG_STATUS             0x10
+ #define REG_STATUS_VAL_MASK    0x1
+ 
+ /* MODE_CTL */
+@@ -76,16 +76,116 @@ struct qcom_pmic_gpio_data {
+ 	struct udevice *pmic; /* Reference to pmic device for read/write */
+ };
+ 
++static int qcom_gpio_is_lv_mv(struct udevice *dev, unsigned offset)
++{
++	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
++	int subtype = pmic_reg_read(plat->pmic,
++		plat->pid + REG_OFFSET(offset) + REG_SUBTYPE);
++
++	if (subtype < 0)
++		return subtype;
++	switch (subtype) {
++	case REG_SUBTYPE_GPIO_4CH:
++	case REG_SUBTYPE_GPIOC_4CH:
++	case REG_SUBTYPE_GPIO_8CH:
++	case REG_SUBTYPE_GPIOC_8CH:
++		return 0;
++	case REG_SUBTYPE_GPIO_LV:
++	case REG_SUBTYPE_GPIO_MV:
++	case REG_SUBTYPE_GPIO_LV_VIN2:
++	case REG_SUBTYPE_GPIO_MV_VIN3:
++		return 1;
++	default:
++		return -ENXIO;
++	}
++}
++
++static int qcom_gpio_power_sources(struct udevice *dev, unsigned offset)
++{
++	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
++	int subtype = pmic_reg_read(plat->pmic,
++		plat->pid + REG_OFFSET(offset) + REG_SUBTYPE);
++
++	if (subtype < 0)
++		return subtype;
++	switch (subtype) {
++	case REG_SUBTYPE_GPIO_LV:
++		return 1;
++	case REG_SUBTYPE_GPIO_MV:
++	case REG_SUBTYPE_GPIO_LV_VIN2:
++		return 2;
++	case REG_SUBTYPE_GPIO_MV_VIN3:
++		return 3;
++	case REG_SUBTYPE_GPIO_4CH:
++	case REG_SUBTYPE_GPIOC_4CH:
++		return 4;
++	case REG_SUBTYPE_GPIO_8CH:
++	case REG_SUBTYPE_GPIOC_8CH:
++		return 8;
++	default:
++		return -ENXIO;
++	}
++}
++
++static int qcom_gpio_apply_input_state(struct udevice *dev, unsigned offset)
++{
++	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
++	u32 base = plat->pid + REG_OFFSET(offset), vin;
++	ofnode state;
++	char name[16];
++	int sources, ret, readback;
++
++	snprintf(name, sizeof(name), "gpio%u", offset + 1);
++	ofnode_for_each_subnode(state, dev_ofnode(dev)) {
++		if (ofnode_stringlist_search(state, "pins", name) < 0 ||
++		    !ofnode_read_bool(state, "input-enable"))
++			continue;
++		/* Direction input runs after disabling EN_CTL. Apply explicitly here
++		 * as device_probe ignores an earlier default-pinctrl failure. */
++		ret = ofnode_read_u32(state, "power-source", &vin);
++		if (!ret) {
++			sources = qcom_gpio_power_sources(dev, offset);
++			if (sources < 0)
++				return sources;
++			if (vin >= (unsigned)sources)
++				return -EINVAL;
++			ret = pmic_reg_write(plat->pmic, base + REG_DIG_VIN_CTL, vin);
++			if (ret)
++				return ret;
++			readback = pmic_reg_read(plat->pmic, base + REG_DIG_VIN_CTL);
++			printf("X-Boot PMIC input %s: VIN requested=%u readback=%d\n",
++			       name, vin, readback);
++			if (readback < 0)
++				return readback;
++			if ((unsigned)(readback & 7) != vin)
++				return -EIO;
++		} else if (ret != -EINVAL && ret != -ENOENT) {
++			return ret;
++		}
++		if (ofnode_read_bool(state, "bias-pull-up")) {
++			ret = pmic_reg_write(plat->pmic, base + REG_DIG_PULL_CTL, 0);
++			if (ret)
++				return ret;
++		}
++		return pmic_reg_write(plat->pmic, base + 0x43, 0);
++	}
++	return 0;
++}
++
+ /* dev can be the GPIO or pinctrl device */
+ static int _qcom_gpio_set_direction(struct udevice *dev, u32 offset, bool input, int value)
+ {
++	int lv_mv_type = qcom_gpio_is_lv_mv(dev, offset);
+ 	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
+ 	u32 gpio_base = plat->pid + REG_OFFSET(offset);
+ 	u32 reg_ctl_val;
+ 	int ret = 0;
+ 
++	if (lv_mv_type < 0)
++		return lv_mv_type;
++
+ 	/* Select the mode and output */
+-	if (plat->lv_mv_type) {
++	if (lv_mv_type) {
+ 		if (input)
+ 			reg_ctl_val = REG_CTL_LV_MV_MODE_INPUT;
+ 		else
+@@ -101,7 +201,7 @@ static int _qcom_gpio_set_direction(struct udevice *dev, u32 offset, bool input,
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	if (plat->lv_mv_type && !input) {
++	if (lv_mv_type && !input) {
+ 		ret = pmic_reg_write(plat->pmic,
+ 				     gpio_base + REG_LV_MV_OUTPUT_CTL,
+ 				     !!value << REG_LV_MV_OUTPUT_CTL_SHIFT);
+@@ -125,14 +225,24 @@ static int qcom_gpio_set_direction(struct udevice *dev, unsigned int offset,
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	_qcom_gpio_set_direction(dev, offset, input, value);
++	if (input) {
++		ret = qcom_gpio_apply_input_state(dev, offset);
++		if (ret)
++			return ret;
++	}
+ 
+-	/* Set the right pull (no pull) */
+-	ret = pmic_reg_write(plat->pmic, gpio_base + REG_DIG_PULL_CTL,
+-			     REG_DIG_PULL_NO_PU);
++	ret = _qcom_gpio_set_direction(dev, offset, input, value);
+ 	if (ret < 0)
+ 		return ret;
+ 
++	/* Keep firmware input bias: OP8 volume keys depend on the pull-up. */
++	if (!input) {
++		ret = pmic_reg_write(plat->pmic, gpio_base + REG_DIG_PULL_CTL,
++				     REG_DIG_PULL_NO_PU);
++		if (ret < 0)
++			return ret;
++	}
++
+ 	/* Configure output pin drivers if needed */
+ 	if (!input) {
+ 		/* Select the VIN - VIN0, pin is input so it doesn't matter */
+@@ -167,15 +277,19 @@ static int qcom_gpio_direction_output(struct udevice *dev, unsigned offset,
+ 
+ static int qcom_gpio_get_function(struct udevice *dev, unsigned offset)
+ {
++	int lv_mv_type = qcom_gpio_is_lv_mv(dev, offset);
+ 	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
+ 	uint32_t gpio_base = plat->pid + REG_OFFSET(offset);
+ 	int reg;
+ 
++	if (lv_mv_type < 0)
++		return lv_mv_type;
++
+ 	reg = pmic_reg_read(plat->pmic, gpio_base + REG_CTL);
+ 	if (reg < 0)
+ 		return reg;
+ 
+-	if (plat->lv_mv_type) {
++	if (lv_mv_type) {
+ 		switch (reg & REG_CTL_LV_MV_MODE_MASK) {
+ 		case REG_CTL_LV_MV_MODE_INPUT:
+ 			return GPIOF_INPUT;
+@@ -214,11 +328,15 @@ static int qcom_gpio_get_value(struct udevice *dev, unsigned offset)
+ static int qcom_gpio_set_value(struct udevice *dev, unsigned offset,
+ 			       int value)
+ {
++	int lv_mv_type = qcom_gpio_is_lv_mv(dev, offset);
+ 	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
+ 	uint32_t gpio_base = plat->pid + REG_OFFSET(offset);
+ 
++	if (lv_mv_type < 0)
++		return lv_mv_type;
++
+ 	/* Set the output value of the gpio */
+-	if (plat->lv_mv_type)
++	if (lv_mv_type)
+ 		return pmic_clrsetbits(dev->parent,
+ 				       gpio_base + REG_LV_MV_OUTPUT_CTL,
+ 				       REG_LV_MV_OUTPUT_CTL_MASK,
+@@ -321,8 +439,6 @@ static int qcom_gpio_probe(struct udevice *dev)
+ 		return log_msg_ret("bad subtype", -ENXIO);
+ 	}
+ 
+-	plat->lv_mv_type = val == REG_SUBTYPE_GPIO_LV ||
+-			   val == REG_SUBTYPE_GPIO_MV;
+ 
+ 	/*
+ 	 * Parse basic GPIO count specified via the gpio-ranges property
+@@ -365,6 +481,9 @@ U_BOOT_DRIVER(qcom_pmic_gpio) = {
+ static const struct pinconf_param qcom_pmic_pinctrl_conf_params[] = {
+ 	{ "output-high", PIN_CONFIG_OUTPUT_ENABLE, 1 },
+ 	{ "output-low", PIN_CONFIG_OUTPUT, 0 },
++	{ "power-source", PIN_CONFIG_POWER_SOURCE, 0 },
++	{ "bias-pull-up", PIN_CONFIG_BIAS_PULL_UP, 1 },
++	{ "input-enable", PIN_CONFIG_INPUT_ENABLE, 1 },
+ };
+ 
+ static int qcom_pmic_pinctrl_get_pins_count(struct udevice *dev)
+@@ -387,9 +506,39 @@ static const char *qcom_pmic_pinctrl_get_pin_name(struct udevice *dev, unsigned
+ static int qcom_pmic_pinctrl_pinconf_set(struct udevice *dev, unsigned int selector,
+ 					 unsigned int param, unsigned int arg)
+ {
+-	/* We only support configuring the pin as an output, either low or high */
+-	return _qcom_gpio_set_direction(dev, selector, false,
+-					param == PIN_CONFIG_OUTPUT_ENABLE);
++	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
++	u32 base = plat->pid + REG_OFFSET(selector);
++	int ret;
++
++	if (selector >= plat->pin_count)
++		return -EINVAL;
++	switch (param) {
++	case PIN_CONFIG_POWER_SOURCE:
++		/* PM8150 GPIO1 is LV; GPIO6/7 are MV. Inspect this pin itself. */
++		ret = qcom_gpio_power_sources(dev, selector);
++		if (ret < 0)
++			return ret;
++		if (arg >= (unsigned)ret)
++			return -EINVAL;
++		return pmic_reg_write(plat->pmic, base + REG_DIG_VIN_CTL, arg);
++	case PIN_CONFIG_BIAS_PULL_UP:
++		/* Kernel PMIC_GPIO_PULL_UP_30 = 0 (REG_DIG_PULL_CTL). */
++		return pmic_reg_write(plat->pmic, base + REG_DIG_PULL_CTL, 0);
++	case PIN_CONFIG_INPUT_ENABLE:
++		if (!arg)
++			return -ENOTSUPP;
++		/* Normal GPIO input, never a firmware DTEST route. */
++		ret = pmic_reg_write(plat->pmic, base + 0x43, 0);
++		if (ret)
++			return ret;
++		return _qcom_gpio_set_direction(dev, selector, true, 0);
++	case PIN_CONFIG_OUTPUT:
++	case PIN_CONFIG_OUTPUT_ENABLE:
++		return _qcom_gpio_set_direction(dev, selector, false,
++					       param == PIN_CONFIG_OUTPUT_ENABLE);
++	default:
++		return -ENOTSUPP;
++	}
+ }
+ 
+ static const char *qcom_pmic_pinctrl_get_function_name(struct udevice *dev, unsigned int selector)
+@@ -407,7 +556,19 @@ static int qcom_pmic_pinctrl_generic_get_functions_count(struct udevice *dev)
+ static int qcom_pmic_pinctrl_generic_pinmux_set_mux(struct udevice *dev, unsigned int selector,
+ 						    unsigned int func_selector)
+ {
+-	return 0;
++	int lv_mv_type = qcom_gpio_is_lv_mv(dev, selector);
++	struct qcom_pmic_gpio_data *plat = dev_get_plat(dev);
++	u32 base = plat->pid + REG_OFFSET(selector);
++
++	if (lv_mv_type < 0)
++		return lv_mv_type;
++
++	if (func_selector || selector >= plat->pin_count)
++		return -EINVAL;
++	/* "normal" must actively remove a previous peripheral function. */
++	if (lv_mv_type)
++		return pmic_clrsetbits(plat->pmic, base + REG_LV_MV_OUTPUT_CTL, 0xf, 0);
++	return pmic_clrsetbits(plat->pmic, base + REG_CTL, 0x0e, 0);
+ }
+ 
+ struct pinctrl_ops qcom_pmic_pinctrl_ops = {
+diff --git a/drivers/phy/qcom/phy-qcom-snps-femto-v2.c b/drivers/phy/qcom/phy-qcom-snps-femto-v2.c
+index 04f0f0e7..367be508 100644
+--- a/drivers/phy/qcom/phy-qcom-snps-femto-v2.c
++++ b/drivers/phy/qcom/phy-qcom-snps-femto-v2.c
+@@ -12,6 +12,8 @@
+ #include <generic-phy.h>
+ #include <malloc.h>
+ #include <reset.h>
++#include <clk.h>
++#include <power/regulator.h>
+ 
+ #include <asm/io.h>
+ #include <linux/bitops.h>
+@@ -60,7 +62,18 @@
+ struct qcom_snps_hsphy {
+ 	void __iomem *base;
+ 	struct reset_ctl_bulk resets;
++	struct clk_bulk clks;
++	struct udevice *supplies[3];
++	unsigned supply_owned, clocks_enabled;
++	bool resources_on;
+ };
++/* Stages: 1 reset lookup, 2 clock lookup, 3 supply lookup, 4 supply enable,
++ * 5 clock enable, 6 reset assert, 7 reset deassert, 8 MMIO init, 9 ready. */
++static int xboot_hsphy_stage, xboot_hsphy_error;
++int xboot_usb_phy_last_stage(void);
++int xboot_usb_phy_last_error(void);
++int xboot_usb_phy_last_stage(void) { return xboot_hsphy_stage; }
++int xboot_usb_phy_last_error(void) { return xboot_hsphy_error; }
+ 
+ /*
+  * We should just be able to use clrsetbits_le32() here, but this results
+@@ -101,7 +114,7 @@ static int qcom_snps_hsphy_usb_init(struct phy *phy)
+ 				   USB2_PHY_USB_PHY_HS_PHY_CTRL_COMMON1,
+ 				   PLLBTUNE, PLLBTUNE);
+ 	qcom_snps_hsphy_write_mask(priv->base, USB2_PHY_USB_PHY_REFCLK_CTRL,
+-				   REFCLK_SEL_DEFAULT, REFCLK_SEL_MASK);
++				   REFCLK_SEL_MASK, REFCLK_SEL_DEFAULT);
+ 	qcom_snps_hsphy_write_mask(priv->base,
+ 				   USB2_PHY_USB_PHY_HS_PHY_CTRL_COMMON1,
+ 				   VBUSVLDEXTSEL0, VBUSVLDEXTSEL0);
+@@ -134,48 +147,137 @@ static int qcom_snps_hsphy_usb_init(struct phy *phy)
+ 	return 0;
+ }
+ 
++static const char *const xboot_hsphy_supplies[] = {
++	"vdda-pll-supply", "vdda33-supply", "vdda18-supply"
++};
++
++static void xboot_hsphy_resources_off(struct qcom_snps_hsphy *priv)
++{
++	int i;
++
++	while (priv->clocks_enabled)
++		clk_disable(&priv->clks.clks[--priv->clocks_enabled]);
++	for (i = 2; i >= 0; --i) {
++		if (priv->supply_owned & BIT(i))
++			regulator_set_enable_if_allowed(priv->supplies[i], false);
++	}
++	priv->supply_owned = 0;
++	priv->resources_on = false;
++}
++
+ static int qcom_snps_hsphy_power_on(struct phy *phy)
+ {
+ 	struct qcom_snps_hsphy *priv = dev_get_priv(phy->dev);
+-	int ret;
+-
++	const char *stage = "supply";
++	int ret, i;
++
++	if (priv->resources_on)
++		return 0;
++	xboot_hsphy_stage = 4;
++	xboot_hsphy_error = 0;
++	for (i = 0; i < 3; ++i) {
++		struct dm_regulator_uclass_plat *plat;
++
++		if (!priv->supplies[i])
++			continue;
++		/* Preserve rails already enabled by another U-Boot consumer. */
++		if (regulator_get_enable(priv->supplies[i]) > 0)
++			continue;
++		plat = dev_get_uclass_plat(priv->supplies[i]);
++		if (plat->min_uV > 0 && plat->min_uV == plat->max_uV) {
++			ret = regulator_set_value(priv->supplies[i], plat->min_uV);
++			if (ret && ret != -ENOSYS)
++				goto fail;
++		}
++		ret = regulator_set_enable_if_allowed(priv->supplies[i], true);
++		if (ret)
++			goto fail;
++		priv->supply_owned |= BIT(i);
++	}
++	stage = "clock";
++	xboot_hsphy_stage = 5;
++	for (i = 0; i < priv->clks.count; ++i) {
++		ret = clk_enable(&priv->clks.clks[i]);
++		if (ret && ret != -ENOSYS)
++			goto fail;
++		priv->clocks_enabled++;
++	}
++	stage = "reset assert";
++	xboot_hsphy_stage = 6;
++	ret = reset_assert_bulk(&priv->resets);
++	if (ret)
++		goto fail;
++	udelay(100);
++	stage = "reset deassert";
++	xboot_hsphy_stage = 7;
+ 	ret = reset_deassert_bulk(&priv->resets);
+ 	if (ret)
+-		return ret;
+-
++		goto fail;
++	udelay(100);
++	stage = "register initialization";
++	xboot_hsphy_stage = 8;
+ 	ret = qcom_snps_hsphy_usb_init(phy);
+ 	if (ret)
+-		return ret;
+-
++		goto fail;
++	priv->resources_on = true;
++	xboot_hsphy_stage = 9;
++	printf("X-Boot USB PHY: supplies/ref clock/reset initialized (%u clocks)\n",
++	       priv->clocks_enabled);
+ 	return 0;
++fail:
++	xboot_hsphy_error = ret;
++	printf("X-Boot USB PHY: %s failed (%d)\n", stage, ret);
++	xboot_hsphy_resources_off(priv);
++	return ret;
+ }
+ 
+ static int qcom_snps_hsphy_power_off(struct phy *phy)
+ {
+ 	struct qcom_snps_hsphy *priv = dev_get_priv(phy->dev);
++	int ret = reset_assert_bulk(&priv->resets);
+ 
+-	reset_assert_bulk(&priv->resets);
+-
++	/* Keep clocks and rails alive if the controller cannot be held in reset. */
++	if (ret)
++		return ret;
++	xboot_hsphy_resources_off(priv);
+ 	return 0;
+ }
+ 
+ static int qcom_snps_hsphy_phy_probe(struct udevice *dev)
+ {
+ 	struct qcom_snps_hsphy *priv = dev_get_priv(dev);
+-	int ret;
++	int ret, i;
+ 
+ 	priv->base = dev_read_addr_ptr(dev);
+ 	if (IS_ERR(priv->base))
+ 		return PTR_ERR(priv->base);
+-
++	xboot_hsphy_stage = 1;
++	xboot_hsphy_error = 0;
+ 	ret = reset_get_bulk(dev, &priv->resets);
+-	if (ret < 0) {
+-		printf("failed to get resets, ret = %d\n", ret);
+-		return ret;
++	if (ret) {
++		printf("X-Boot USB PHY: reset lookup failed (%d)\n", ret);
++		return xboot_hsphy_error = ret;
+ 	}
+-
+-	reset_deassert_bulk(&priv->resets);
+-
++	xboot_hsphy_stage = 2;
++	ret = clk_get_bulk(dev, &priv->clks);
++	if (ret && ret != -ENOENT) {
++		printf("X-Boot USB PHY: clock lookup failed (%d)\n", ret);
++		return xboot_hsphy_error = ret;
++	}
++	xboot_hsphy_stage = 3;
++	for (i = 0; i < 3; ++i) {
++		/* Other compatible boards may not declare every supply. */
++		if (!dev_read_bool(dev, xboot_hsphy_supplies[i]))
++			continue;
++		ret = device_get_supply_regulator(dev, xboot_hsphy_supplies[i],
++						  &priv->supplies[i]);
++		if (ret) {
++			printf("X-Boot USB PHY: %s lookup failed (%d)\n",
++			       xboot_hsphy_supplies[i], ret);
++			return xboot_hsphy_error = ret;
++		}
++	}
++	/* Do not touch/reset PHY registers before its resources are enabled. */
+ 	return 0;
+ }
+ 
+diff --git a/drivers/power/regulator/qcom-rpmh-regulator.c b/drivers/power/regulator/qcom-rpmh-regulator.c
+index 06466142..20fddab7 100644
+--- a/drivers/power/regulator/qcom-rpmh-regulator.c
++++ b/drivers/power/regulator/qcom-rpmh-regulator.c
+@@ -521,6 +521,9 @@ static const struct rpmh_vreg_init_data pm6150l_vreg_data[] = {
+ };
+ 
+ static const struct rpmh_vreg_init_data pm8150_vreg_data[] = {
++	RPMH_VREG("ldo2",   "ldo%s2",  &pmic5_pldo,    "vdd-l2-l10"),
++	RPMH_VREG("ldo5",   "ldo%s5",  &pmic5_nldo,    "vdd-l3-l4-l5-l18"),
++	RPMH_VREG("ldo12",  "ldo%s12", &pmic5_pldo_lv, "vdd-l7-l12-l14-l15"),
+ 	RPMH_VREG("ldo13",  "ldo%s13", &pmic5_pldo,      "vdd-l13-l16-l17"),
+ 	{}
+ };
+diff --git a/drivers/soc/qcom/rpmh-rsc.c b/drivers/soc/qcom/rpmh-rsc.c
+index aee9e551..c8359221 100644
+--- a/drivers/soc/qcom/rpmh-rsc.c
++++ b/drivers/soc/qcom/rpmh-rsc.c
+@@ -207,7 +207,7 @@ static void write_tcs_reg(const struct rsc_drv *drv, int reg, int tcs_id,
+ 	writel_relaxed(data, tcs_reg_addr(drv, reg, tcs_id));
+ }
+ 
+-static void write_tcs_reg_sync(const struct rsc_drv *drv, int reg, int tcs_id,
++static int write_tcs_reg_sync(const struct rsc_drv *drv, int reg, int tcs_id,
+ 			       u32 data)
+ {
+ 	int i;
+@@ -220,11 +220,12 @@ static void write_tcs_reg_sync(const struct rsc_drv *drv, int reg, int tcs_id,
+ 	 */
+ 	for (i = 0; i < USEC_PER_SEC; i++) {
+ 		if (readl(tcs_reg_addr(drv, reg, tcs_id)) == data)
+-			return;
++			return 0;
+ 		udelay(1);
+ 	}
+ 	pr_err("%s: error writing %#x to %d:%#x\n", drv->name,
+ 	       data, tcs_id, reg);
++	return -ETIMEDOUT;
+ }
+ 
+ /**
+@@ -266,7 +267,8 @@ static void __tcs_buffer_write(struct rsc_drv *drv, int tcs_id, int cmd_id,
+ 			       const struct tcs_request *msg)
+ {
+ 	u32 msgid;
+-	u32 cmd_msgid = CMD_MSGID_LEN | CMD_MSGID_WRITE;
++	u32 cmd_msgid = CMD_MSGID_LEN | CMD_MSGID_WRITE |
++		(msg->wait_for_compl ? CMD_MSGID_RESP_REQ : 0);
+ 	u32 cmd_enable = 0;
+ 	struct tcs_cmd *cmd;
+ 	int i, j;
+@@ -310,9 +312,10 @@ static void __tcs_buffer_write(struct rsc_drv *drv, int tcs_id, int cmd_id,
+  * Note that the AP is only in charge of triggering active-only transfers.
+  * The AP never triggers sleep/wake values using this function.
+  */
+-static void __tcs_set_trigger(struct rsc_drv *drv, int tcs_id, bool trigger)
++static int __tcs_set_trigger(struct rsc_drv *drv, int tcs_id, bool trigger)
+ {
+ 	u32 enable;
++	int ret;
+ 	u32 reg = drv->regs[RSC_DRV_CONTROL];
+ 
+ 	/*
+@@ -322,17 +325,24 @@ static void __tcs_set_trigger(struct rsc_drv *drv, int tcs_id, bool trigger)
+ 	 */
+ 	enable = read_tcs_reg(drv, reg, tcs_id);
+ 	enable &= ~TCS_AMC_MODE_TRIGGER;
+-	write_tcs_reg_sync(drv, reg, tcs_id, enable);
++	ret = write_tcs_reg_sync(drv, reg, tcs_id, enable);
++	if (ret)
++		return ret;
+ 	enable &= ~TCS_AMC_MODE_ENABLE;
+-	write_tcs_reg_sync(drv, reg, tcs_id, enable);
++	ret = write_tcs_reg_sync(drv, reg, tcs_id, enable);
++	if (ret)
++		return ret;
+ 
+ 	if (trigger) {
+ 		/* Enable the AMC mode on the TCS and then trigger the TCS */
+ 		enable = TCS_AMC_MODE_ENABLE;
+-		write_tcs_reg_sync(drv, reg, tcs_id, enable);
++		ret = write_tcs_reg_sync(drv, reg, tcs_id, enable);
++		if (ret)
++			return ret;
+ 		enable |= TCS_AMC_MODE_TRIGGER;
+ 		write_tcs_reg(drv, reg, tcs_id, enable);
+ 	}
++	return 0;
+ }
+ 
+ /**
+@@ -359,54 +369,56 @@ static void __tcs_set_trigger(struct rsc_drv *drv, int tcs_id, bool trigger)
+  */
+ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
+ {
+-	struct tcs_group *tcs;
+-	int tcs_id, i;
+-	u32 addr;
++	struct tcs_group *tcs = get_tcs_for_msg(drv, msg);
++	int tcs_id, elapsed, ret;
++	u32 irq_bit;
+ 
+-	tcs = get_tcs_for_msg(drv, msg);
+ 	if (IS_ERR(tcs))
+ 		return PTR_ERR(tcs);
+-
+-	/* u-boot is single-threaded, always use the first TCS as we'll never conflict */
++	if (!tcs->num_tcs || !msg->num_cmds || msg->num_cmds > tcs->ncpt)
++		return -EINVAL;
+ 	tcs_id = tcs->offset;
+-
+-	tcs->req[tcs_id - tcs->offset] = msg;
++	if (tcs_id >= 32 || test_bit(tcs_id, drv->tcs_in_use))
++		return -EBUSY;
++	irq_bit = BIT(tcs_id);
++	ret = __tcs_set_trigger(drv, tcs_id, false);
++	if (ret)
++		return ret;
++	/* Clear stale completion before issuing commands to this exact TCS. */
++	writel_relaxed(irq_bit, drv->tcs_base + drv->regs[RSC_DRV_IRQ_CLEAR]);
++	write_tcs_reg(drv, drv->regs[RSC_DRV_CMD_ENABLE], tcs_id, 0);
++	tcs->req[0] = msg;
+ 	generic_set_bit(tcs_id, drv->tcs_in_use);
+-	if (msg->state == RPMH_ACTIVE_ONLY_STATE && tcs->type != ACTIVE_TCS) {
+-		/*
+-		 * Clear previously programmed WAKE commands in selected
+-		 * repurposed TCS to avoid triggering them. tcs->slots will be
+-		 * cleaned from rpmh_flush() by invoking rpmh_rsc_invalidate()
+-		 */
+-		write_tcs_reg_sync(drv, drv->regs[RSC_DRV_CMD_ENABLE], tcs_id, 0);
+-	}
+-
+-	/*
+-	 * These two can be done after the lock is released because:
+-	 * - We marked "tcs_in_use" under lock.
+-	 * - Once "tcs_in_use" has been marked nobody else could be writing
+-	 *   to these registers until the interrupt goes off.
+-	 * - The interrupt can't go off until we trigger w/ the last line
+-	 *   of __tcs_set_trigger() below.
+-	 */
+ 	__tcs_buffer_write(drv, tcs_id, 0, msg);
+-	__tcs_set_trigger(drv, tcs_id, true);
+-
+-	/* U-Boot: Now wait for the TCS to be cleared, indicating that we're done */
+-	for (i = 0; i < USEC_PER_SEC; i++) {
+-		addr = read_tcs_cmd(drv, drv->regs[RSC_DRV_CMD_ADDR], i, 0);
+-		if (addr != msg->cmds[0].addr)
++	ret = __tcs_set_trigger(drv, tcs_id, true);
++	if (ret)
++		goto unfinished;
++	for (elapsed = 0; elapsed < USEC_PER_SEC; ++elapsed) {
++		if (readl_relaxed(drv->tcs_base + drv->regs[RSC_DRV_IRQ_STATUS]) & irq_bit)
+ 			break;
+ 		udelay(1);
+ 	}
+-
+-	if (i == USEC_PER_SEC) {
+-		log_err("%s: error writing %#x to %d:%#x\n", drv->name,
+-			msg->cmds[0].addr, tcs_id, drv->regs[RSC_DRV_CMD_ADDR]);
+-		return -EINVAL;
++	if (elapsed == USEC_PER_SEC) {
++		printf("X-Boot RPMh: TCS%d resource=%08x ACK timeout status=%08x\n",
++		       tcs_id, msg->cmds[0].addr,
++		       read_tcs_cmd(drv, drv->regs[RSC_DRV_CMD_STATUS], tcs_id, 0));
++		ret = -ETIMEDOUT;
++		goto unfinished;
+ 	}
+-
++	/* Same reclamation sequence as Linux's tcs_tx_done interrupt handler. */
++	ret = __tcs_set_trigger(drv, tcs_id, false);
++	if (ret)
++		goto unfinished;
++	write_tcs_reg(drv, drv->regs[RSC_DRV_CMD_ENABLE], tcs_id, 0);
++	writel_relaxed(irq_bit, drv->tcs_base + drv->regs[RSC_DRV_IRQ_CLEAR]);
++	generic_clear_bit(tcs_id, drv->tcs_in_use);
++	tcs->req[0] = NULL;
+ 	return 0;
++unfinished:
++	/* Keep the TCS busy: do not overwrite an uncompleted hardware request.
++	 * Drop its stack pointer since no interrupt handler is installed here. */
++	tcs->req[0] = NULL;
++	return ret;
+ }
+ 
+ static int rpmh_probe_tcs_config(struct udevice *dev, struct rsc_drv *drv)
+diff --git a/drivers/soc/qcom/rpmh.c b/drivers/soc/qcom/rpmh.c
+index 96f14a9a..6c224f18 100644
+--- a/drivers/soc/qcom/rpmh.c
++++ b/drivers/soc/qcom/rpmh.c
+@@ -103,6 +103,8 @@ int rpmh_write(const struct udevice *dev, enum rpmh_state state,
+ 	if (ret)
+ 		return ret;
+ 
++	/* rpmh_write is synchronous, including every command ACK. */
++	rpm_msg.msg.wait_for_compl = 1;
+ 	ret = __rpmh_write(dev, state, &rpm_msg);
+ 
+ 	return ret;
+diff --git a/drivers/spmi/spmi-msm.c b/drivers/spmi/spmi-msm.c
+index faae54e9..b9833204 100644
+--- a/drivers/spmi/spmi-msm.c
++++ b/drivers/spmi/spmi-msm.c
+@@ -98,12 +98,14 @@ struct msm_spmi_priv {
+ 
+ static u32 pmic_arb_fmt_cmd_v1(u8 opc, u8 sid, u8 pid, u8 off)
+ {
+-	return (opc << 27) | (sid << 20) | (pid << 12) | (off << 4) | 1;
++	/* Byte count is len - 1: zero for a single-byte transfer. */
++	return (opc << 27) | (sid << 20) | (pid << 12) | (off << 4);
+ }
+ 
+ static u32 pmic_arb_fmt_cmd_v2(u8 opc, u8 off)
+ {
+-	return (opc << 27) | (off << 4) | 1;
++	/* Byte count is len - 1: zero for a single-byte transfer. */
++	return (opc << 27) | (off << 4);
+ }
+ 
+ static int msm_spmi_write(struct udevice *dev, int usid, int pid, int off,
+diff --git a/drivers/usb/dwc3/dwc3-generic.c b/drivers/usb/dwc3/dwc3-generic.c
+index c09014ae..d60cd3c3 100644
+--- a/drivers/usb/dwc3/dwc3-generic.c
++++ b/drivers/usb/dwc3/dwc3-generic.c
+@@ -38,6 +38,11 @@ struct dwc3_generic_host_priv {
+ 	struct udevice *vbus_supply;
+ };
+ 
++#if CONFIG_IS_ENABLED(CMD_XBOOT)
++static void dwc3_qcom_glue_configure(struct udevice *dev, int index,
++				     enum usb_dr_mode mode);
++#endif
++
+ static int dwc3_generic_probe(struct udevice *dev,
+ 			      struct dwc3_generic_priv *priv,
+ 			      enum usb_dr_mode mode)
+@@ -49,6 +54,11 @@ static int dwc3_generic_probe(struct udevice *dev,
+ 	int __maybe_unused index;
+ 	ofnode __maybe_unused node;
+ 
++#if CONFIG_IS_ENABLED(CMD_XBOOT)
++	if (device_is_compatible(dev->parent, "qcom,dwc3"))
++		dwc3_qcom_glue_configure(dev->parent, 0, mode);
++#endif
++
+ 	dwc3->dev = dev;
+ 	dwc3->maximum_speed = plat->maximum_speed;
+ 	dwc3->dr_mode = mode;
+@@ -438,6 +448,48 @@ struct dwc3_glue_ops ti_ops = {
+ #define SDM845_QSCRATCH_SIZE 0x400
+ #define SDM845_DWC3_CORE_SIZE 0xcd00
+ 
++#if CONFIG_IS_ENABLED(CMD_XBOOT)
++static struct {
++	void __iomem *base;
++	u32 general, hs, ss;
++	bool saved;
++} xboot_qscratch;
++
++int xboot_usb_qscratch_state(bool restore);
++int xboot_usb_qscratch_state(bool restore)
++{
++	u32 general, hs, ss;
++
++	if (!xboot_qscratch.saved) {
++		puts("X-Boot USB: QSCRATCH snapshot unavailable (controller never configured)\n");
++		return 0;
++	}
++	general = readl(xboot_qscratch.base + QSCRATCH_GENERAL_CFG);
++	hs = readl(xboot_qscratch.base + QSCRATCH_HS_PHY_CTRL);
++	ss = readl(xboot_qscratch.base + QSCRATCH_SS_PHY_CTRL);
++	printf("X-Boot USB: QSCRATCH saved general=%08x hs=%08x ss=%08x\n",
++	       xboot_qscratch.general, xboot_qscratch.hs, xboot_qscratch.ss);
++	printf("X-Boot USB: QSCRATCH current general=%08x hs=%08x ss=%08x\n",
++	       general, hs, ss);
++	if (!restore)
++		return 0;
++	/* The gadget must be stopped before restoring the clock source. */
++	clrsetbits_le32(xboot_qscratch.base + QSCRATCH_GENERAL_CFG,
++		       PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW | PIPE_UTMI_CLK_DIS,
++		       xboot_qscratch.general & (PIPE_UTMI_CLK_SEL |
++			PIPE3_PHYSTATUS_SW | PIPE_UTMI_CLK_DIS));
++	clrsetbits_le32(xboot_qscratch.base + QSCRATCH_HS_PHY_CTRL,
++		       UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL,
++		       xboot_qscratch.hs & (UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL));
++	clrsetbits_le32(xboot_qscratch.base + QSCRATCH_SS_PHY_CTRL,
++		       LANE0_PWR_PRESENT, xboot_qscratch.ss & LANE0_PWR_PRESENT);
++	/* Complete posted writes before the selected kernel uses this controller. */
++	readl(xboot_qscratch.base + QSCRATCH_GENERAL_CFG);
++	puts("X-Boot USB: QSCRATCH console changes restored\n");
++	return 0;
++}
++#endif
++
+ static void dwc3_qcom_vbus_override_enable(void __iomem *qscratch_base, bool enable)
+ {
+ 	if (enable) {
+@@ -477,6 +529,17 @@ static void dwc3_qcom_glue_configure(struct udevice *dev, int index,
+ 		return;
+ 	}
+ 
++#if CONFIG_IS_ENABLED(CMD_XBOOT)
++	/* Snapshot after clocks/reset are ready, before changing the QCOM glue. */
++	if (!xboot_qscratch.saved) {
++		xboot_qscratch.base = qscratch_base;
++		xboot_qscratch.general = readl(qscratch_base + QSCRATCH_GENERAL_CFG);
++		xboot_qscratch.hs = readl(qscratch_base + QSCRATCH_HS_PHY_CTRL);
++		xboot_qscratch.ss = readl(qscratch_base + QSCRATCH_SS_PHY_CTRL);
++		xboot_qscratch.saved = true;
++	}
++#endif
++
+ 	if (dev_read_bool(dev, "qcom,select-utmi-as-pipe-clk"))
+ 		dwc3_qcom_select_utmi_clk(qscratch_base);
+ 
+diff --git a/drivers/usb/gadget/f_acm.c b/drivers/usb/gadget/f_acm.c
+index 8f725606..62386d28 100644
+--- a/drivers/usb/gadget/f_acm.c
++++ b/drivers/usb/gadget/f_acm.c
+@@ -16,6 +16,7 @@
+ #include <malloc.h>
+ #include <memalign.h>
+ #include <stdio_dev.h>
++#include <time.h>
+ #include <version.h>
+ #include <watchdog.h>
+ 
+@@ -47,6 +48,7 @@ struct f_acm {
+ 
+ 	struct usb_cdc_line_coding line_coding;
+ 	u16 handshake_bits;
++	ulong dtr_raised_at;
+ #define ACM_CTRL_RTS	BIT(1)	/* unused with full duplex */
+ #define ACM_CTRL_DTR	BIT(0)	/* host is ready for data r/w */
+ 
+@@ -286,13 +288,19 @@ static void acm_tx_complete(struct usb_ep *ep, struct usb_request *req)
+ {
+ 	struct f_acm *f_acm = req->context;
+ 
+-	f_acm->tx_on = true;
++	(void)ep;
++	/* Endpoint disable gives requests back with -ESHUTDOWN. */
++	f_acm->tx_on = !req->status && f_acm->connected;
+ }
+ 
+ static void acm_rx_complete(struct usb_ep *ep, struct usb_request *req)
+ {
+ 	struct f_acm *f_acm = req->context;
+ 
++	/* Never requeue shutdown/error givebacks: DWC3 is draining the list. */
++	if (req->status || !f_acm->connected)
++		return;
++
+ 	buf_push(&f_acm->rx_buf, req->buf, req->actual);
+ 
+ 	/* Queue RX req again */
+@@ -383,6 +391,14 @@ static int acm_set_alt(struct usb_function *f, unsigned int intf, unsigned int a
+ 	return -EINVAL;
+ }
+ 
++static void xboot_acm_set_handshake(struct f_acm *f_acm, u16 bits)
++{
++	/* tty open asserts DTR before userspace can disable the host's ECHO. */
++	if ((bits & ACM_CTRL_DTR) && !(f_acm->handshake_bits & ACM_CTRL_DTR))
++		f_acm->dtr_raised_at = get_timer(0);
++	f_acm->handshake_bits = bits;
++}
++
+ static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
+ {
+ 	struct usb_gadget *gadget =  f->config->cdev->gadget;
+@@ -427,7 +443,7 @@ static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
+ 
+ 		value = 0;
+ 
+-		f_acm->handshake_bits = w_value;
++		xboot_acm_set_handshake(f_acm, w_value);
+ 
+ 		break;
+ 	default:
+@@ -451,6 +467,10 @@ static void acm_disable(struct usb_function *f)
+ {
+ 	struct f_acm *f_acm = func_to_acm(f);
+ 
++	f_acm->connected = false;
++	f_acm->tx_on = false;
++	f_acm->handshake_bits = 0;
++
+ 	usb_ep_disable(f_acm->ep_out);
+ 	usb_ep_disable(f_acm->ep_in);
+ 	usb_ep_disable(f_acm->ep_notify);
+@@ -490,41 +510,21 @@ static void __acm_tx(struct f_acm *f_acm)
+ {
+ 	int len, ret;
+ 
+-	do {
+-		dm_usb_gadget_handle_interrupts(f_acm->udc);
+-
+-		if (!(f_acm->handshake_bits & ACM_CTRL_DTR))
+-			break;
+-
+-		if (!f_acm->tx_on)
+-			continue;
+-
+-		len = buf_pop(&f_acm->tx_buf, f_acm->req_in->buf, REQ_SIZE_MAX);
+-		if (!len)
+-			break;
+-
+-		f_acm->req_in->length = len;
+-
+-		ret = usb_ep_queue(f_acm->ep_in, f_acm->req_in, 0);
+-		if (ret)
+-			break;
+-
+-		f_acm->tx_on = false;
+-
+-		/* Do not reset the watchdog, if TX is stuck there is probably
+-		 * a real issue.
+-		 */
+-	} while (1);
+-}
+-
+-static bool acm_connected(struct stdio_dev *dev)
+-{
+-	struct f_acm *f_acm = stdio_to_acm(dev);
+-
+-	/* give a chance to process udc irq */
++	/* One packet per poll; never wait for a computer or USB completion. */
+ 	dm_usb_gadget_handle_interrupts(f_acm->udc);
+-
+-	return f_acm->connected;
++	if (!f_acm->connected || !f_acm->req_in || !f_acm->tx_on ||
++	    !(f_acm->handshake_bits & ACM_CTRL_DTR) ||
++	    get_timer(f_acm->dtr_raised_at) < 50)
++		return;
++	len = buf_pop(&f_acm->tx_buf, f_acm->req_in->buf, REQ_SIZE_MAX);
++	if (!len)
++		return;
++	f_acm->req_in->length = len;
++	/* Set before queue: some controllers complete a transfer immediately. */
++	f_acm->tx_on = false;
++	ret = usb_ep_queue(f_acm->ep_in, f_acm->req_in, 0);
++	if (ret)
++		f_acm->tx_on = true;
+ }
+ 
+ static int acm_add(struct usb_configuration *c)
+@@ -568,11 +568,31 @@ static int acm_add(struct usb_configuration *c)
+ DECLARE_GADGET_BIND_CALLBACK(usb_serial_acm, acm_add);
+ 
+ /* STDIO */
++static int xboot_acm_stop_result;
++static int xboot_acm_start_result;
++void xboot_usb_acm_retry(void);
++void xboot_usb_acm_retry(void)
++{
++	xboot_acm_start_result = 0;
++}
++int xboot_usb_acm_last_start(void);
++int xboot_usb_acm_last_start(void)
++{
++	return xboot_acm_start_result;
++}
++int xboot_usb_acm_last_stop(void);
++int xboot_usb_acm_last_stop(void)
++{
++	return xboot_acm_stop_result;
++}
++
+ static int acm_stdio_tstc(struct stdio_dev *dev)
+ {
+ 	struct f_acm *f_acm = stdio_to_acm(dev);
+ 
+-	dm_usb_gadget_handle_interrupts(f_acm->udc);
++	if (!f_acm)
++		return 0;
++	__acm_tx(f_acm);
+ 
+ 	return (f_acm->rx_buf.size > 0);
+ }
+@@ -582,6 +602,8 @@ static int acm_stdio_getc(struct stdio_dev *dev)
+ 	struct f_acm *f_acm = stdio_to_acm(dev);
+ 	char c;
+ 
++	if (!f_acm)
++		return -ENODEV;
+ 	/* Wait for a character to arrive. */
+ 	while (!acm_stdio_tstc(dev))
+ 		schedule();
+@@ -595,6 +617,8 @@ static void acm_stdio_putc(struct stdio_dev *dev, const char c)
+ {
+ 	struct f_acm *f_acm = stdio_to_acm(dev);
+ 
++	if (!f_acm)
++		return;
+ 	if (c == '\n')
+ 		buf_push(&f_acm->tx_buf, "\r", 1);
+ 
+@@ -610,6 +634,8 @@ static void acm_stdio_puts(struct stdio_dev *dev, const char *str)
+ {
+ 	struct f_acm *f_acm = stdio_to_acm(dev);
+ 
++	if (!f_acm)
++		return;
+ 	while (*str) {
+ 		if (*str == '\n')
+ 			buf_push(&f_acm->tx_buf, "\r", 1);
+@@ -632,40 +658,56 @@ static int acm_stdio_start(struct stdio_dev *dev)
+ 		return 0;
+ 	}
+ 
++	/* Keep a failed optional device inert across menu mux changes. */
++	if (xboot_acm_start_result)
++		return 0;
+ 	ret = udc_device_get_by_index(0, &udc);
+ 	if (ret) {
+ 		pr_err("USB init failed: %d\n", ret);
+-		return ret;
++		xboot_acm_start_result = ret;
++		return 0;
+ 	}
+ 
+ 	g_dnl_clear_detach();
+ 
++	g_dnl_set_product("X-Boot USB command console");
+ 	ret = g_dnl_register("usb_serial_acm");
+-	if (ret)
+-		return ret;
++	if (ret) {
++		udc_device_put(udc);
++		xboot_acm_start_result = ret;
++		return 0;
++	}
+ 
+ 	if (default_acm_function)
+ 		dev->priv = default_acm_function;
+-	else
+-		return -ENODEV;
+-
+-	while (!acm_connected(dev)) {
+-		if (ctrlc())
+-			return -ECANCELED;
+-
+-		schedule();
++	else {
++		g_dnl_unregister();
++		udc_device_put(udc);
++		xboot_acm_start_result = -ENODEV;
++		return 0;
+ 	}
+ 
++	xboot_acm_start_result = 0;
++	/* Enumeration progresses through stdio polling; no PC is required. */
++	dm_usb_gadget_handle_interrupts(udc);
++
+ 	return 0;
+ }
+ 
+ static int acm_stdio_stop(struct stdio_dev *dev)
+ {
++	struct f_acm *f_acm = stdio_to_acm(dev);
++	struct udevice *udc;
++
++	if (!f_acm)
++		return xboot_acm_stop_result;
++	udc = f_acm->udc;
++	/* Clear the stdio pointer before unbind frees the function. */
++	dev->priv = NULL;
+ 	g_dnl_unregister();
+ 	g_dnl_clear_detach();
+-	dev->priv = NULL;
+-
+-	return 0;
++	xboot_acm_stop_result = udc_device_put(udc);
++	return xboot_acm_stop_result;
+ }
+ 
+ int drv_usbacm_init(void)
+diff --git a/lib/lmb.c b/lib/lmb.c
+index e2d9fe86..c0314922 100644
+--- a/lib/lmb.c
++++ b/lib/lmb.c
+@@ -582,6 +582,21 @@ static void lmb_reserve_common(void *fdt_blob)
+ 
+ 	if (CONFIG_IS_ENABLED(OF_LIBFDT) && fdt_blob)
+ 		boot_fdt_add_mem_rsv_regions(fdt_blob);
++
++	if (IS_ENABLED(CONFIG_CMD_XBOOT) && fdt_blob) {
++		int chosen = fdt_path_offset(fdt_blob, "/chosen"), len;
++		const fdt32_t *p;
++		u64 start = 0, end = 0;
++
++		p = fdt_getprop(fdt_blob, chosen, "linux,initrd-start", &len);
++		if (p && (len == 4 || len == 8))
++			start = len == 8 ? ((u64)fdt32_to_cpu(p[0]) << 32) | fdt32_to_cpu(p[1]) : fdt32_to_cpu(p[0]);
++		p = fdt_getprop(fdt_blob, chosen, "linux,initrd-end", &len);
++		if (p && (len == 4 || len == 8))
++			end = len == 8 ? ((u64)fdt32_to_cpu(p[0]) << 32) | fdt32_to_cpu(p[1]) : fdt32_to_cpu(p[0]);
++		if (start && end > start && end - start <= 96 * 1024 * 1024)
++			lmb_reserve(start, end - start, LMB_NOOVERWRITE);
++	}
+ }
+ 
+ static __maybe_unused void lmb_reserve_common_spl(void)

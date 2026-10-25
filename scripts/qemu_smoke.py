@@ -16,7 +16,7 @@ OUT = ROOT / "artifacts/qemu"
 ADDR = 0x48000000
 
 
-def fixture():
+def fixture(mkimage=None):
     OUT.mkdir(parents=True, exist_ok=True)
     flags = ["-ffreestanding", "-fno-stack-protector", "-fno-pic", "-fno-builtin", "-O2", "-mgeneral-regs-only", "-mstrict-align"]
     subprocess.run(["aarch64-linux-gnu-gcc", *flags, "-nostdlib", "-static", "-Wl,--build-id=none",
@@ -36,7 +36,8 @@ def fixture():
                        "ramdisk": b"XBOOT-FIXTURE-RAMDISK\0", "fdt": (OUT / "fixture.dtb").read_bytes(),
                        "bootargs": f"xboot.test={name}", "slot": "a"}
                for name in ("linux", "android")}
-    bundle = make_fit(entries, OUT, target="qemu,virt", mkimage=ROOT / "build/qemu/tools/mkimage")
+    bundle = make_fit(entries, OUT, target="qemu,virt",
+                      mkimage=mkimage or ROOT / "build/qemu/tools/mkimage")
     corrupt = bytearray(bundle)
     f = libfdt.Fdt(bundle)
     needle = bytes(f.getprop(f.path_offset("/images/linux-kernel"), "data"))

@@ -53,10 +53,22 @@ X-Boot 本体，还内嵌 `xboot.itb`（Android 与 Linux 两套 kernel/ramdisk/
 | 6 | Fastboot | `xboot fastboot; pause` | 返回原厂 fastboot（**当前失败，见下**） |
 | 7 | Reboot | `xboot reboot` | 硬件复位 |
 | 8 | Shutdown | `xboot shutdown` | 关机 |
+| 9 | Recovery | `xboot recovery; pause` | 请求进入现有 recovery；新路径尚未真机验证 |
+| A | Settings | `xboot settings` | 默认系统、倒计时、quiet、会话内记忆、图形开关 |
 | 0/Esc | Return to console | — | 退出菜单 |
 
 > 状态（2026-10-07）：**Reboot 与 Shutdown 真机验证可用**；`xboot fastboot`
 > **真机未能进入原厂 fastboot，未解决**；Android/Linux 交接与旧版一致。
+
+2026-10-12 已在源码修正 fastboot 把 `wdt_reset()`（喂狗）当复位的错误，并添加
+Recovery 与设置子菜单；尚未部署或验证手机。设置目前仅在 RAM 中，重启后恢复
+编译默认值，跨重启记忆待存储后端实现。Quiet 抑制 X-Boot 交接和内核正常日志，
+不控制系统用户空间输出。详见 [本轮源码检查](docs/HOST_REVIEW_20261012.md)。
+
+2026-10-25：新增按 GPT UUID 绑定独立 FIT 启动区的只读加载候选，默认关闭。
+82 项主机测试、17 项 QEMU 场景通过；新 X-Boot 的 Android RAM 启动已由专用
+启动标记确认。Linux 分支与独立 UFS 读取尚待实机验证，软件 fastboot 仍未修好，
+未创建新分区或刷写。构建与状态见 [独立启动区说明](docs/INDEPENDENT_STORES.md)。
 
 ## 快速开始
 
@@ -78,10 +90,16 @@ python3 scripts/linux_smoke.py  # 同一真实 Linux 内核在 QEMU 到达 PID 1
 
 ## 烧写
 
+测试新 X-Boot 并保留当前 Android/Linux 负载，可以从本次 boot 备份离线替换引导器，
+流程及已验证工具见 [保留双系统的 boot 重打包测试](docs/BOOT_REPACK_TEST.md)。
+历史备份不代表当前手机状态；该工具的输出未处理 AVB，不能直接视为固化镜像。
+
 1. `make op8` → `build/op8/u-boot-nodtb.bin`
 2. `python3 scripts/package.py --profile <cfg> --output <dir>` → `xboot-op8-experimental.img`（header-v2，无 AVB）
 3. `python3 scripts/prepare_persistent_boot.py --image <exp> --output <dir>-persistent/boot_a.img`（96 MiB，带 AVB footer）
-4. 设备进原厂 bootloader 后：`fastboot flash boot_a <镜像>`（防回退则 `boot_a`+`boot_b` 都刷）
+4. 核对当前 AVB 策略、目标槽位与该槽完整回退备份后，在原厂 bootloader 写入所选槽位；
+   例如目标是 A 时使用 `fastboot flash boot_a <镜像>`。Android FIT 有源槽位限制，
+   不默认同时覆盖两槽或切槽。
 
 网页设计器的「构建可烧写镜像」会自动完成 1–3 并给出下载与命令；刷写需自行执行。
 
@@ -107,6 +125,7 @@ docs/                 设计、验证、部署与交接文档
 ## 文档
 
 - [基线交接](docs/BASELINE_HANDOFF.md) · [协作通知](NOTICE.md) · [待办](TODO.md)
+- [U-Boot 衍生分支与独立构建](docs/UBOOT_FORK.md)
 - [设计](docs/DESIGN.md) · [验证](docs/VALIDATION.md) · [菜单渲染契约](docs/MENU_RENDERING.md)
 - [双系统部署记录](docs/DUALBOOT_DEPLOYMENT_20261004.md) · [分区规划](docs/DUAL_BOOT_PARTITION_PLAN.md)
 - [仓库用途](docs/REPOSITORIES.md) · [USB 控制台](docs/USB_CONSOLE.md)

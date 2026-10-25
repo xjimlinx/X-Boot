@@ -16,6 +16,15 @@ static int inside(struct xb_region r, int x, int y)
 
 int main(void)
 {
+	char long_status[1024];
+	memset(long_status, 'x', sizeof(long_status));
+	memcpy(long_status, "androidboot.slot_suffix=", 24);
+	long_status[sizeof(long_status) - 1] = 0;
+	status_fixture = long_status;
+	assert(strlen(slot_status()) < 96);
+	status_fixture = "androidboot.slot_suffix=_a androidboot.verifiedbootstate=orange unrelated=tail";
+	assert(!strcmp(slot_status(), "SLOT _a  STATE orange"));
+	status_fixture = NULL;
 	const size_t size = (1080 * 4 + 16) * 2400;
 	unsigned char *snapshot = malloc(size), *reference = malloc(size);
 	struct xb_canvas fresh;
@@ -45,7 +54,7 @@ int main(void)
 	xb_menu_entry(5, titles[5], 0, 6);
 	assert(syncs == 1 && damages == 1);
 	assert(last_damage.x == 0 && last_damage.y == 0 && last_damage.height == 2400);
-	fresh = front; fresh.pixels = reference;
+	fresh = front; fresh.pixels = reference; fresh.theme = canvas.theme;
 	for (int old = 0, active = 1; active < 6; old = active++) {
 		struct xb_region a = xb_canvas_entry_region(&canvas, old, 6);
 		struct xb_region b = xb_canvas_entry_region(&canvas, active, 6);
@@ -87,6 +96,25 @@ int main(void)
 	assert(!strcmp(mock_out, "serial,vidconsole,usbacm"));
 	/* Begin/end again verifies allocation and saved stdio lifecycle. */
 	xb_menu_begin(6); render(0); xb_menu_end("2. Linux");
+	/* Settings use dynamic labels, never the old baked main-menu roles. */
+	settings_fixture = true;
+	xb_menu_begin(9);
+	assert(drawing && !strcmp(canvas.theme->str[XB_STR_HEADER_LEFT], "BOOT SETTINGS"));
+	fresh = canvas; fresh.pixels = reference;
+	xb_canvas_frame(&fresh, 1, 9);
+	xb_menu_frame(1, 9);
+	for (int i = 0; i < 9; i++) {
+		char title[64];
+		snprintf(title, sizeof(title), "%d. Quiet: on", i + 1);
+		xb_menu_entry(i, title, 1, 9);
+		xb_canvas_entry_custom(&fresh, i, i == 8 ? "0 OR ESC - BACK TO BOOT MENU" : "Quiet: on",
+				       NULL, 1, 9, i == 8 ? XB_ROLE_EXIT : XB_ROLE_SETTINGS);
+	}
+	assert(!memcmp(reference, mock_priv.fb, size));
+	before = syncs;
+	xb_menu_end("2. Quiet: on");
+	assert(syncs == before && !drawing && !canvas.pixels);
+	settings_fixture = false;
 	for (int y = 0; y < 2400; y++) for (size_t x = 1080 * 4; x < front.stride; x++)
 		assert(front.pixels[y * front.stride + x] == 0xa5);
 	free(mock_priv.fb); free(snapshot); free(reference);

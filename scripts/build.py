@@ -12,6 +12,7 @@ from menu_patch import patch_bootmenu, patch_menu_loop
 from keys_patch import patch_pmic_keys, patch_spmi_single_byte
 from phy_patch import patch_snps_resources
 from rpmh_patch import patch_pm8150_usb_supplies, patch_rpmh_clock_stub, patch_rpmh_sync, patch_rpmh_rsc
+from storage_patch import patch_qcom_ufs
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / "upstream.lock.json").read_text())["u-boot"]
@@ -56,12 +57,22 @@ def prepare():
                  "drivers/power/regulator/qcom-rpmh-regulator.c",                  "drivers/soc/qcom/rpmh.c",
                  "drivers/soc/qcom/rpmh-rsc.c",
                  "cmd/xboot_theme_generated.h"}
+    generated.update({"cmd/xboot_settings.c", "cmd/xboot_settings.h"})
+    generated.update({"cmd/xboot_storage.c", "cmd/xboot_storage.h",
+                      "cmd/xboot_storage_bounds.h", "drivers/ufs/ufs-qcom.c",
+                      "drivers/ufs/xboot_ufs_stop.h"})
     status = subprocess.check_output(["git", "-C", str(src), "status", "--porcelain=v1",
                                       "-z", "--untracked-files=all"]).decode().split("\0")
     unexpected = [record for record in status if record and record[3:] not in generated]
     if unexpected:
         raise ValueError(f"unmanaged changes in pinned U-Boot checkout: {unexpected}")
     for dest, origin in (("cmd/xboot.c", "src/xboot.c"),
+                         ("cmd/xboot_storage.c", "src/xboot_storage.c"),
+                         ("cmd/xboot_storage.h", "src/xboot_storage.h"),
+                         ("cmd/xboot_storage_bounds.h", "src/xboot_storage_bounds.h"),
+                         ("drivers/ufs/xboot_ufs_stop.h", "src/xboot_ufs_stop.h"),
+                         ("cmd/xboot_settings.c", "src/xboot_settings.c"),
+                         ("cmd/xboot_settings.h", "src/xboot_settings.h"),
                          ("cmd/xboot_keys.c", "src/xboot_keys.c"),
                          ("cmd/xboot_keys.h", "src/xboot_keys.h"),
                          ("cmd/xboot_usb_state.h", "src/xboot_usb_state.h"),
@@ -81,7 +92,7 @@ def prepare():
         shutil.copyfile(theme_header, src / "cmd" / "xboot_theme_generated.h")
     elif (src / "cmd" / "xboot_theme_generated.h").exists():
         (src / "cmd" / "xboot_theme_generated.h").unlink()
-    for dest, addition in (("cmd/Makefile", "\nobj-$(CONFIG_CMD_XBOOT) += xboot.o xboot_menu.o xboot_menu_canvas.o xboot_keys.o\n"),
+    for dest, addition in (("cmd/Makefile", "\nobj-$(CONFIG_CMD_XBOOT) += xboot.o xboot_menu.o xboot_menu_canvas.o xboot_keys.o xboot_settings.o\nobj-$(CONFIG_XBOOT_STORAGE) += xboot_storage.o\n"),
                            ("cmd/Kconfig", "\n" + (ROOT / "src/Kconfig").read_text())):
         # Always derive changes from the pinned source, making this idempotent.
         original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
@@ -160,6 +171,9 @@ def prepare():
     dest = "drivers/usb/dwc3/dwc3-generic.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_dwc3_qscratch(original))
+    dest = "drivers/ufs/ufs-qcom.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_qcom_ufs(original))
     return src
 
 
@@ -170,17 +184,40 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=("op8", "qemu"))
     parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    parser.add_argument("--output", type=Path, help="isolated host build directory inside X-Boot")
+    parser.add_argument("--source", type=Path, help="build an existing standalone X-Boot U-Boot fork")
+    parser.add_argument("--storage", action="store_true",
+                        help="opt in to experimental read-only independent FIT stores")
     args = parser.parse_args()
-    src = prepare()
-    out = ROOT / "build" / args.target
+    out = (args.output or ROOT / "build" / args.target).resolve()
+    if not out.is_relative_to(ROOT):
+        raise ValueError("build output must stay inside X-Boot")
+    if args.source:
+        src = args.source.resolve()
+        if not src.is_relative_to(ROOT) or not (src / ".git").exists():
+            raise ValueError("fork source must be a Git checkout inside X-Boot")
+        run("git", "-C", src, "merge-base", "--is-ancestor", LOCK["commit"], "HEAD")
+        if not (src / "configs" / f"xboot_{args.target}_defconfig").is_file():
+            raise ValueError("standalone X-Boot target configuration missing")
+    else:
+        src = prepare()
     out.mkdir(parents=True, exist_ok=True)
     def make(*targets):
         run("make", "-C", src, f"O={out}", "CROSS_COMPILE=aarch64-linux-gnu-", *targets)
-    make("qcom_defconfig" if args.target == "op8" else "qemu_arm64_defconfig")
-    fragment = ROOT / "configs" / ("instantnoodle.config" if args.target == "op8" else "qemu.config")
-    run("bash", src / "scripts/kconfig/merge_config.sh", "-m", "-O", out, out / ".config", fragment,
-        cwd=src)
+    if args.source:
+        make(f"xboot_{args.target}_defconfig")
+    else:
+        make("qcom_defconfig" if args.target == "op8" else "qemu_arm64_defconfig")
+        fragment = ROOT / "configs" / ("instantnoodle.config" if args.target == "op8" else "qemu.config")
+        run("bash", src / "scripts/kconfig/merge_config.sh", "-m", "-O", out, out / ".config", fragment,
+            cwd=src)
+    if args.storage:
+        if args.source:
+            raise ValueError("--storage requires the current integration source, not an old fork")
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_STORAGE")
     make("olddefconfig")
+    if args.storage and "CONFIG_XBOOT_STORAGE=y" not in (out / ".config").read_text():
+        raise ValueError("storage loader dependencies are not enabled")
     make(f"-j{args.jobs}")
     config = (out / ".config").read_text()
     required = ["CONFIG_CMD_XBOOT=y", "CONFIG_ENV_IS_NOWHERE=y", "CONFIG_SHA256=y"]

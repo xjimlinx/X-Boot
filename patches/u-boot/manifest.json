@@ -1,0 +1,19 @@
+{
+  "upstream": {
+    "url": "https://github.com/u-boot/u-boot.git",
+    "tag": "v2026.01",
+    "commit": "127a42c7257a6ffbbd1575ed1cbaa8f5408a44b3",
+    "license": "GPL-2.0-or-later (individual files retain their licenses)"
+  },
+  "branch": "xboot/main",
+  "snapshot_commit": "09c0073303fdc5ee11585ed7ee6bdb467274d8ae",
+  "snapshot_tree": "9b923766b30683a6c8ed46cf0921628292658deb",
+  "root_commit": "1cf619ddcf350542119de7f37c82edf3869c378d",
+  "working_tree_snapshot": true,
+  "patch_sha256": {
+    "0001-X-Boot-integrate-Linux-Android-manager-menu-settings.patch": "97b437f0c28c7f0a44d9a1e2cbec81a0239028d4d72561a99f1e11b60c2a5f3c",
+    "0002-X-Boot-integrate-OP8-runtime-USB-keys-and-Qualcomm-p.patch": "7501881dafd498435a4717e16959203bce9cb992d5310ba67b4e16e76df612ec",
+    "0003-X-Boot-add-standalone-OP8-QEMU-configurations-and-pr.patch": "c8c88c8e66d352683dfbb568689c5abed226c0bdef68673f4fb4d3262cbd7fc9"
+  },
+  "device_contact": false
+}

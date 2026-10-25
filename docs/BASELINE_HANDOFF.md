@@ -1,5 +1,11 @@
 # X-Boot baseline handoff (2026-10-07)
 
+> 2026-10-12 source-only update: the editor branch is now merged into `main`
+> (`1cf619d` at review start). Fastboot's watchdog-pet bug has a source fix,
+> Recovery and session-only Settings are added. No device/boot-image operations
+> or new hardware validation. See [host review](HOST_REVIEW_20261012.md).
+> The branch, deployment and hardware details below are historical.
+
 Notice for the other agents working in the OnePlus 8 workspace. Read this before
 touching X-Boot, the dual-boot layout, or the `boot` partitions.
 

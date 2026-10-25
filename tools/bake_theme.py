@@ -34,7 +34,7 @@ SHOW_FIELDS = ["glow", "logo", "brand", "header", "hint", "card",
                "subtitle", "label", "icon", "arrow"]
 ROLE_ENUM = ["XB_ROLE_XEINOS", "XB_ROLE_ARCH", "XB_ROLE_VERIFY", "XB_ROLE_SYSTEMS",
              "XB_ROLE_CONSOLE", "XB_ROLE_EXIT", "XB_ROLE_FASTBOOT", "XB_ROLE_REBOOT",
-             "XB_ROLE_SHUTDOWN", "XB_ROLE_GENERIC"]
+             "XB_ROLE_SHUTDOWN", "XB_ROLE_GENERIC", "XB_ROLE_RECOVERY", "XB_ROLE_SETTINGS"]
 
 
 def cstr(s):
@@ -70,7 +70,7 @@ def emit(design, path):
     # Per-entry heights (units) and show flags.
     heights = [int(e.get("h", 0) or 0) for e in (design.get("entries") or [])]
     if any(heights):
-        lines.append("\t.heights = { " + ", ".join(str(h) for h in heights[:10]) + " },")
+        lines.append("\t.heights = { " + ", ".join(str(h) for h in heights[:12]) + " },")
     show = design.get("show") or {}
     for name in SHOW_FIELDS:
         v = int(show.get(name, 0) or 0)
@@ -112,7 +112,7 @@ def emit(design, path):
     # Entry labels / roles (positional, from the editor).
     entries = design.get("entries") or []
     lines.append("static const struct xb_builtin_entry xb_builtin_entries[] = {")
-    for e in entries[:10]:
+    for e in entries[:12]:
         role = int(e.get("role", -1))
         role_name = ROLE_ENUM[role] if 0 <= role < len(ROLE_ENUM) else "XB_ROLE_GENERIC"
         lines.append("\t{ %s, %s, %s }," % (cstr(e.get("name", "")),
@@ -122,7 +122,7 @@ def emit(design, path):
               "", "#endif", ""]
     with open(path, "w") as f:
         f.write("\n".join(lines))
-    print("wrote %s (%d entries)" % (path, len(entries[:10])))
+    print("wrote %s (%d entries)" % (path, len(entries[:12])))
 
 
 def main():

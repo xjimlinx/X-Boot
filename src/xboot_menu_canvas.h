@@ -37,7 +37,7 @@ struct xb_text_style {
 };
 
 /* Maximum menu entries (including the bottom exit row). */
-#define XB_MAX_ENTRIES 10
+#define XB_MAX_ENTRIES 12
 
 /* Optional presentation overrides. A NULL theme is bit-for-bit firmware.
  * Colour fields are 0 = default; metric fields are <=0 = default. */
@@ -76,6 +76,7 @@ struct xb_canvas {
 	int width, height;
 	enum xb_pixel_format format;
 	const struct xb_menu_theme *theme;
+	int menu_count, default_linux;
 };
 struct xb_menu_layout {
 	int unit, left, width, top, main_h, gap, tool_h;
@@ -85,7 +86,8 @@ struct xb_region { int x, y, width, height; };
 /* Semantic IDs stay independent of translated labels and platform commands. */
 enum xb_menu_role { XB_ROLE_XEINOS, XB_ROLE_ARCH, XB_ROLE_VERIFY,
 	XB_ROLE_SYSTEMS, XB_ROLE_CONSOLE, XB_ROLE_EXIT, XB_ROLE_FASTBOOT,
-	XB_ROLE_REBOOT, XB_ROLE_SHUTDOWN, XB_ROLE_GENERIC };
+	XB_ROLE_REBOOT, XB_ROLE_SHUTDOWN, XB_ROLE_GENERIC,
+	XB_ROLE_RECOVERY, XB_ROLE_SETTINGS };
 
 int xb_canvas_valid(const struct xb_canvas *c);
 struct xb_menu_layout xb_menu_layout(const struct xb_canvas *c, int count);

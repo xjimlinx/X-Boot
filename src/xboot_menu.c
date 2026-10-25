@@ -8,6 +8,7 @@
 #include <linux/string.h>
 #include "xboot_menu.h"
 #include "xboot_menu_canvas.h"
+#include "xboot_settings.h"
 
 /* Optional theme baked from the design tool (tools/bake_theme.py). */
 #if defined(__has_include)
@@ -17,6 +18,7 @@
 # endif
 #endif
 
+#if CONFIG_IS_ENABLED(VIDEO)
 DECLARE_GLOBAL_DATA_PTR;
 
 /* Show the A/B slot and unlock state the ABL put in /chosen bootargs. */
@@ -26,12 +28,11 @@ static const char *slot_status(void)
 	const char *args = NULL;
 	const char *slot = NULL, *state = NULL;
 	int chosen = fdt_path_offset(gd->fdt_blob, "/chosen");
-	int n;
 
 	if (chosen >= 0) {
 		int len;
 		const void *p = fdt_getprop(gd->fdt_blob, chosen, "bootargs", &len);
-		if (p) args = p;
+		if (p && len > 0 && memchr(p, 0, len)) args = p;
 	}
 	if (args) {
 		const char *t = args;
@@ -44,13 +45,13 @@ static const char *slot_status(void)
 			if (t) t++;
 		}
 	}
-	n = snprintf(buf, sizeof(buf), "SLOT %s  STATE %s",
-		     slot ? slot : "?", state ? state : "?");
-	buf[n] = 0;
+	/* Each value ends at a space; snprintf's return may exceed the buffer. */
+	snprintf(buf, sizeof(buf), "SLOT %.*s  STATE %.*s",
+		 (int)(slot ? strcspn(slot, " ") : 1), slot ? slot : "?",
+		 (int)(state ? strcspn(state, " ") : 1), state ? state : "?");
 	return buf;
 }
 
-#if CONFIG_IS_ENABLED(VIDEO)
 static struct udevice *display;
 static struct xb_canvas canvas, front;
 static char *saved_stdout, *saved_stderr;
@@ -58,6 +59,7 @@ static bool drawing;
 static int remaining = -2;
 static int previous = -1, selected, entry_count;
 static bool full_frame, frame_ready;
+static struct xb_menu_theme adapted_theme;
 
 /* Preserve every transport token; never change stdin or select a new device. */
 static char *without_vidconsole(const char *value)
@@ -126,6 +128,8 @@ void xb_menu_begin(int count)
 	canvas = (struct xb_canvas) {
 		.pixels = priv->fb, .size = priv->fb_size, .stride = priv->line_length,
 		.width = priv->xsize, .height = priv->ysize,
+		.menu_count = count,
+		.default_linux = !xb_settings_active() && xb_settings_default_index(),
 	};
 	if (priv->bpix == VIDEO_BPP16) canvas.format = XB_RGB565;
 	else if (priv->bpix == VIDEO_BPP32) {
@@ -160,10 +164,22 @@ void xb_menu_begin(int count)
 	} else {
 		drawing = true; remaining = -2; previous = -1;
 		entry_count = count; frame_ready = false;
-		xb_canvas_set_status(slot_status());
+		xb_canvas_set_status(xb_settings_active() ? "SETTINGS - SESSION ONLY / RAM" : slot_status());
 #ifdef XB_HAVE_BUILTIN_THEME
 		canvas.theme = &xb_builtin_theme;
+		if (xb_settings_active() || count != (int)XB_BUILTIN_ENTRY_COUNT) {
+			adapted_theme = xb_builtin_theme;
+			memset(adapted_theme.heights, 0, sizeof(adapted_theme.heights));
+			canvas.theme = &adapted_theme;
+		}
 #endif
+		if (xb_settings_active()) {
+			if (canvas.theme) adapted_theme = *canvas.theme;
+			else memset(&adapted_theme, 0, sizeof(adapted_theme));
+			adapted_theme.str[XB_STR_HEADER_LEFT] = "BOOT SETTINGS";
+			adapted_theme.str[XB_STR_HEADER_RIGHT] = "SESSION ONLY";
+			canvas.theme = &adapted_theme;
+		}
 	}
 	free(out); free(err);
 }
@@ -185,14 +201,21 @@ void xb_menu_entry(int index, const char *title, int active, int count)
 {
 	if (!drawing) return;
 	if (full_frame || (previous != selected && (index == previous || index == selected))) {
+		if (xb_settings_active()) {
+			const char *name = title && title[0] && title[1] == '.' ? title + 3 : title;
+			if (index == count - 1) name = "0 OR ESC - BACK TO BOOT MENU";
+			xb_canvas_entry_custom(&canvas, index, name, NULL, active, count,
+					       index == count - 1 ? XB_ROLE_EXIT : XB_ROLE_SETTINGS);
+		} else {
 #ifdef XB_HAVE_BUILTIN_THEME
-		if (index < (int)XB_BUILTIN_ENTRY_COUNT)
+		if (count == (int)XB_BUILTIN_ENTRY_COUNT && index < (int)XB_BUILTIN_ENTRY_COUNT)
 			xb_canvas_entry_custom(&canvas, index, xb_builtin_entries[index].name,
 					       xb_builtin_entries[index].sub, active, count,
 					       (enum xb_menu_role)xb_builtin_entries[index].role);
 		else
 #endif
 			xb_canvas_entry(&canvas, index, title, active, count);
+		}
 	}
 	if (index == count - 1) {
 		if (full_frame) sync_frame();
@@ -219,8 +242,10 @@ void xb_menu_end(const char *title)
 {
 	if (!drawing) return;
 	/* Run after bootmenu's terminal cleanup; compose transition offscreen. */
-	xb_canvas_transition(&canvas, title);
-	sync_frame();
+	if (!xb_settings_active()) {
+		xb_canvas_transition(&canvas, title);
+		sync_frame();
+	}
 	xb_menu_result_end();
 }
 

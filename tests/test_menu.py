@@ -35,6 +35,18 @@ static int syncs, damages, fail_alloc, fail_env;
 static struct xb_region last_damage;
 static char mock_out[64]="serial,vidconsole,usbacm", mock_err[64]="serial,vidconsole,usbacm";
 static int env_get_yesno(const char *key) { (void)key; return 1; }
+static bool settings_fixture;
+static bool xb_settings_active(void) { return settings_fixture; }
+static int xb_settings_default_index(void) { return 0; }
+static const char *status_fixture;
+static struct { const void *fdt_blob; } mock_gd;
+#define gd (&mock_gd)
+#define DECLARE_GLOBAL_DATA_PTR
+static int fdt_path_offset(const void *fdt, const char *path) { (void)fdt; (void)path; return 0; }
+static const void *fdt_getprop(const void *fdt, int node, const char *key, int *len) {
+ (void)fdt; (void)node; (void)key;
+ *len = status_fixture ? strlen(status_fixture) + 1 : 0; return status_fixture;
+}
 static const char *env_get(const char *key) {
  if (!strcmp(key,"stdout")) return mock_out;
  if (!strcmp(key,"stderr")) return mock_err;

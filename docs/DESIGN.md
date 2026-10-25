@@ -42,6 +42,17 @@ Linux DTB 原始 `/memory` 是大小为零的模板，由 ABL 填入实际 RAM b
 `xboot discover` 从 `/chosen/linux,initrd-start/end` 读取启动包，拒绝越界、超过
 96 MiB 或机型不匹配的包。手动加载的包也会保护其内存范围。
 
+`xboot probe` 汇总只读状态：`/chosen` 的 `bootargs`/initrd、RAM banks、sysreset 与
+watchdog 驱动、关键 compatible 节点、framebuffer 参数与 PMIC PON 寄存器，用于定位
+fastboot、A/B、复位与显示问题。`xboot fastboot` 写入 PON spare 后会回读并报告是否
+与写入一致，以区分“未写入”和“ABL 不采用该字段”。
+
+2026-10-12 源码更新增加 `xboot recovery` 与会话设置页：默认系统、倒计时、quiet、
+上次选择及图形开关。设置仅驻留 RAM，不写持久化环境。fastboot/recovery 改用
+`wdt_expire_now()`，因为 `wdt_reset()` 只是喂狗；PON 回读不一致即拒绝复位，失败时
+尝试恢复旧原因。本轮仅主机检查，不能据此认定 vendor 模式已修好。
+详细边界、持久化方案与下一步功能见 [源码检查记录](HOST_REVIEW_20261012.md)。
+
 每个入口必须提供 kernel、ramdisk、fdt 三个内嵌数据节点，各自带一个不可忽略的
 SHA-256。拒绝外置 data-offset/data-position、缺失 hash 和损坏 payload。
 内核解压目标与 ramdisk/FDT 从 LMB 分配，不使用其他机型抄来的固定目的地址。

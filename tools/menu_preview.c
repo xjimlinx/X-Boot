@@ -44,7 +44,7 @@ static const char *const text_ids[XB_TX_COUNT] = {
 
 static const char *const role_names[] = {
 	"xeinos", "arch", "verify", "systems", "console", "exit", "fastboot",
-	"reboot", "shutdown", "generic"
+	"reboot", "shutdown", "generic", "recovery", "settings"
 };
 
 static const char *const show_names[] = {
@@ -98,7 +98,7 @@ static int parse_role(const char *v)
 {
 	int i;
 
-	for (i = 0; i < 10; i++)
+	for (i = 0; i < (int)(sizeof(role_names) / sizeof(role_names[0])); i++)
 		if (!strcmp(v, role_names[i])) return i;
 	return atoi(v);
 }
@@ -316,6 +316,7 @@ static void render(struct xb_canvas *c, const struct options *o)
 {
 	int i;
 
+	c->menu_count = o->count;
 	if (!strcmp(o->mode, "transition")) {
 		xb_canvas_transition(c, o->title);
 		return;
