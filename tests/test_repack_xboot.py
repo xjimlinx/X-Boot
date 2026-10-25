@@ -63,6 +63,27 @@ def backup():
 
 
 class RepackTest(unittest.TestCase):
+    def test_bound_selector_changes_only_bindings_and_required_header_fields(self):
+        from bind_stores import bind
+        selector = bind(fit(), {'linux': {'partuuid': '11111111-2222-4333-8444-555555555555',
+                                        'partition-label': 'linux_root',
+                                        'path': '/boot/xboot-store/linux.itb'}})
+        files, audit = repack(backup(), uboot(160), selector)
+        result = boot_v2(files['xboot-test.img'])
+        self.assertEqual(result['ramdisk'], selector)
+        self.assertEqual(result['dtb'], boot_v2(backup())['dtb'])
+        self.assertTrue(audit['selector_binding_replaced'])
+        modified = libfdt.Fdt(selector)
+        modified.resize(len(selector) + 256)
+        for path, key, value in (('/configurations/linux', 'xboot,bootargs', 'changed'),
+                                 ('/images/linux-kernel', 'description', 'changed'),
+                                 ('/', 'description', 'changed')):
+            f = libfdt.Fdt(bytes(modified.as_bytearray()))
+            f.setprop_str(f.path_offset(path), key, value)
+            f.pack()
+            with self.assertRaises(ValueError):
+                repack(backup(), uboot(160), bytes(f.as_bytearray()))
+
     def test_preserves_os_control_and_header_metadata(self):
         source = bytearray(backup())
         args = b"custom=bootarg\0"

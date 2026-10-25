@@ -132,6 +132,7 @@ docs/                 设计、验证、部署与交接文档
 - [基线交接](docs/BASELINE_HANDOFF.md) · [协作通知](NOTICE.md) · [待办](TODO.md)
 - [U-Boot 衍生分支与独立构建](docs/UBOOT_FORK.md)
 - [设计](docs/DESIGN.md) · [验证](docs/VALIDATION.md) · [菜单渲染契约](docs/MENU_RENDERING.md)
+- [Windows 第三系统接入方案](docs/WINDOWS_CHAINLOAD_PLAN.md)
 - [双系统部署记录](docs/DUALBOOT_DEPLOYMENT_20261004.md) · [分区规划](docs/DUAL_BOOT_PARTITION_PLAN.md)
 - [仓库用途](docs/REPOSITORIES.md) · [USB 控制台](docs/USB_CONSOLE.md)
 

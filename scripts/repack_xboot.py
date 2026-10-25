@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Replace only X-Boot in an existing OP8 multi-OS boot backup, offline.
+"""Replace X-Boot and optional store bindings in an OP8 boot backup, offline.
 
 Inputs are ordinary host files. No device discovery, transport or flashing.
 The output has no AVB footer; it is not declared ready for partition writes.
@@ -121,7 +121,25 @@ def header_id(kernel, ramdisk, vendor_tree):
     return digest.digest() + bytes(12)
 
 
-def repack(source, new_uboot):
+def selector_snapshot(blob):
+    """Compare complete fallback trees, allowing only a new store binding."""
+    tree = libfdt.Fdt(blob)
+
+    def snapshot(node):
+        props = {}
+        prop = tree.first_property_offset(node, quiet=(libfdt.NOTFOUND,))
+        while prop >= 0:
+            value = tree.get_property_by_offset(prop)
+            props[value.name] = bytes(value)
+            prop = tree.next_property_offset(prop, quiet=(libfdt.NOTFOUND,))
+        children = {tree.get_name(child): snapshot(child) for child in subnodes(tree, node)
+                    if node != 0 or tree.get_name(child) != 'xboot-stores'}
+        return props, children
+
+    return snapshot(0)
+
+
+def repack(source, new_uboot, selector_fit=None):
     if len(source) > MAX_IMAGE:
         raise ValueError("backup exceeds OP8 boot capacity")
     parts = boot_v2(source)
@@ -132,6 +150,9 @@ def repack(source, new_uboot):
     if source[576:608] != header_id(parts["kernel"], parts["ramdisk"], parts["dtb"]):
         raise ValueError("source Android header ID mismatch")
     entries = verify_fit(parts["ramdisk"])
+    fit = parts["ramdisk"] if selector_fit is None else selector_fit
+    if verify_fit(fit) != entries or selector_snapshot(fit) != selector_snapshot(parts["ramdisk"]):
+        raise ValueError("selector replacement changed fallback metadata or payloads")
     dt_entries(parts["dtb"])
     old_raw, _ = arm64_image(parts["kernel"])
     old_end = uboot_extent(old_raw)
@@ -146,27 +167,31 @@ def repack(source, new_uboot):
     arm64_image(new_raw)
     kernel = gzip.compress(new_raw, mtime=0)
     # Keep load addresses, board name, cmdline, OS/patch metadata and all other
-    # header bytes. Change only compressed kernel size and the legacy image ID.
+    # header bytes. Update payload sizes and the legacy image ID as necessary.
     page = parts["page_size"]
     header = bytearray(source[:page])
     struct.pack_into("<I", header, 8, len(kernel))
-    header[576:608] = header_id(kernel, parts["ramdisk"], parts["dtb"])
+    struct.pack_into("<I", header, 16, len(fit))
+    header[576:608] = header_id(kernel, fit, parts["dtb"])
     output = bytes(header)
-    for payload in (kernel, parts["ramdisk"], parts["dtb"]):
+    for payload in (kernel, fit, parts["dtb"]):
         output += payload + bytes(align(len(payload), page) - len(payload))
     if len(output) >= MAX_IMAGE:
         raise ValueError("replacement exceeds OP8 boot capacity")
     result = boot_v2(output)
-    if (result["ramdisk"] != parts["ramdisk"] or result["dtb"] != parts["dtb"] or
+    if (result["ramdisk"] != fit or result["dtb"] != parts["dtb"] or
             arm64_image(result["kernel"])[0] != new_raw or
             verify_fit(result["ramdisk"]) != entries):
         raise ValueError("replacement round-trip mismatch")
     audit = {
-        "entries": entries, "fit_sha256": sha(parts["ramdisk"]),
+        "entries": entries, "fit_sha256": sha(fit),
+        "source_fit_sha256": sha(parts["ramdisk"]),
+        "selector_binding_replaced": selector_fit is not None,
         "vendor_dtb_sha256": sha(parts["dtb"]), "control_dtb_sha256": sha(control),
         "old_uboot_sha256": sha(old_raw[:old_end]), "new_uboot_sha256": sha(new_uboot),
         "boot_header_os_version": parts["os_version"], "boot_header_preserved": True,
-        "preserved_header_exceptions": ["kernel_size", "id"],
+        "preserved_header_exceptions": ["kernel_size", "id"] +
+            (["ramdisk_size"] if selector_fit is not None else []),
         "os_payloads_byte_identical": True, "embedded_control_dtb_byte_identical": True,
         "vendor_dtb_byte_identical": True, "source_sha256": sha(source),
         "image_sha256": sha(output), "image_bytes": len(output),
@@ -175,7 +200,7 @@ def repack(source, new_uboot):
         "device_operations": False,
     }
     files = {"rollback.img": source, "old-xboot.bin": old_raw[:old_end],
-             "control.dtb": control, "os-bundle.itb": parts["ramdisk"],
+             "control.dtb": control, "os-bundle.itb": fit,
              "vendor-dtb.bin": parts["dtb"], "new-outer-kernel.gz": kernel,
              "xboot-test.img": output}
     return files, audit
@@ -197,6 +222,9 @@ def main():
     parser.add_argument("--image-sha256", required=True)
     parser.add_argument("--uboot", type=Path, required=True)
     parser.add_argument("--uboot-sha256", required=True)
+    parser.add_argument("--selector-fit", type=Path,
+                        help="optional bound FIT; all fallback properties must stay identical")
+    parser.add_argument("--selector-fit-sha256")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     out = args.output.resolve()
@@ -204,7 +232,10 @@ def main():
         raise ValueError("choose a new output directory under X-Boot/artifacts")
     source = checked_file(args.image, args.image_sha256)
     new = checked_file(args.uboot, args.uboot_sha256)
-    files, audit = repack(source, new)
+    if bool(args.selector_fit) != bool(args.selector_fit_sha256):
+        raise ValueError("selector FIT and SHA-256 must be specified together")
+    selector = checked_file(args.selector_fit, args.selector_fit_sha256) if args.selector_fit else None
+    files, audit = repack(source, new, selector)
     out.mkdir(parents=True)
     for name, data in files.items():
         (out / name).write_bytes(data)

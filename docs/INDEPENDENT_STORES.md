@@ -57,6 +57,12 @@ PHY、释放时钟和描述符；重探测平衡 PHY 引用并清理旧子设备
 `scripts/bind_stores.py` 为选择器添加上述绑定，并验证内嵌回退内容不变。
 两者只有主机文件操作，不接触手机或 GPT。
 
+`scripts/repack_xboot.py` 可用 `--selector-fit` 和对应 SHA-256 将绑定后的 FIT 放回
+保留原机 header 的候选 boot.img。它对比完整的根属性及回退子树，只允许存储绑定不同；
+内核、ramdisk、DTB、配置或其他回退属性变化都会拒绝。随后才可用
+`scripts/prepare_persistent_boot.py` 离线添加与当前解锁设备策略匹配的 AVB footer。
+打包、校验和安装是独立步骤，脚本不会自行刷写。
+
 ```sh
 python3 scripts/split_fit.py --fit ORIGINAL.itb --fit-sha256 SHA256 --out artifacts/exports-NEW
 python3 scripts/bind_stores.py --fit ORIGINAL.itb --fit-sha256 SHA256 \
@@ -65,6 +71,10 @@ python3 scripts/bind_stores.py --fit ORIGINAL.itb --fit-sha256 SHA256 \
   --linux-partuuid UUID --linux-partition-label linux_root \
   --linux-path /boot/xboot-store/linux.itb --out artifacts/bindings-NEW
 python3 scripts/build_fit_store_put.py --out artifacts/publisher-NEW
+python3 scripts/repack_xboot.py --image ORIGINAL_BOOT.img --image-sha256 BOOT_SHA \
+  --uboot build/storage-device-op8-files/u-boot-nodtb.bin --uboot-sha256 UBOOT_SHA \
+  --selector-fit artifacts/bindings-NEW/selector.itb --selector-fit-sha256 FIT_SHA \
+  --output artifacts/repacked-NEW
 ```
 
 `tools/fit_store_put.c` 的原子发布器只更新私有目录内所选角色：
@@ -96,7 +106,7 @@ python3 scripts/static_check.py --target op8 --build build/storage-device-op8-fi
   --sources xboot xboot_storage --output artifacts/storage-analyzer-NEW
 ```
 
-本轮主机测试 89 项、QEMU 存储场景 24 项（含文件、原始读取及强制内嵌救援）；
+本轮主机测试 90 项、QEMU 存储场景 24 项（含文件、原始读取及强制内嵌救援）；
 OP8 实际编译参数下两份源文件通过 GCC `-fanalyzer` 和警告转错误检查。
 QEMU 交接使用测试载荷，不能当作真实 OS 或 OP8 UFS 验收。
 
@@ -119,9 +129,13 @@ QEMU 交接使用测试载荷，不能当作真实 OS 或 OP8 UFS 验收。
 `outputs/xboot-files-*`、`outputs/xboot-linux-metadata-*`，不提交设备日志或二进制。
 设备端顺序更新 Android、Linux 两文件后，每次均核对另一角色哈希不变及 previous
 哈希等于旧版。更新内容仅为启动测试标记，三项 OS 载荷保持原字节；更新后的重启及
-选择器固化结果随实测补充。CPU P0、休眠稳定性、
+选择器固化结果随实测补充。
+更新后的 Linux 已重新开机，读到 `xboot.trial=files_linux_v6`、状态 running，
+另一角色及两个 previous 的哈希仍正确，已安装 boot_a 哈希不变。CPU P0、休眠稳定性、
 软件 fastboot 仍开放；本功能验收不等于整机日常稳定。
 
 参考：[FIT](https://docs.u-boot.org/en/latest/usage/fit/howto.html)、
 [分区 API](https://docs.u-boot.org/en/latest/api/part.html)、
 [驱动生命周期](https://docs.u-boot.org/en/latest/develop/driver-model/design.html)。
+
+第三系统 Windows 的 UEFI 交接缺口见 [接入方案](WINDOWS_CHAINLOAD_PLAN.md)。
