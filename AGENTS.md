@@ -21,3 +21,18 @@ existing Linux deployment and matched modules. The user separately authorized
 conservative linux_root metadata repair after a verified host rehearsal and
 backing up the exact blocks to be overwritten; this does not authorize other
 filesystem repairs, formatting, Android userdata changes or partition flashes.
+
+User exception (2026-10-26, after both independent-file boot/update trials):
+the user explicitly authorized installing the prepared independent-file
+selector to boot_a, validating normal Android/Linux boots, and restoring the
+verified original boot_a if needed. Prepared image SHA-256 is
+b419ace935fb9360eca437c8692195430570f8c445d06a844f8acb6339d6a734;
+original boot_a SHA-256 is
+a58332032df201c8dfbacabd37567785c7fb11ddef2359ddacb7792329c30b2f.
+This permits only that boot_a installation and necessary rollback; no GPT,
+slot B, recovery, firmware, persist, modem, calibration, vbmeta or Android
+userdata writes. Keep installed-boot verification separate from RAM trials.
+
+On this Android build use `adb reboot normal` for controlled normal restarts.
+Empty `adb reboot` is translated to `reboot,shell` and can retain the diagnostic
+recovery pre-arm. Do not misclassify that routed restart as a CPU hardlockup.

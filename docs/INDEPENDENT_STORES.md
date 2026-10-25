@@ -130,6 +130,11 @@ QEMU 交接使用测试载荷，不能当作真实 OS 或 OP8 UFS 验收。
 设备端顺序更新 Android、Linux 两文件后，每次均核对另一角色哈希不变及 previous
 哈希等于旧版。更新内容仅为启动测试标记，三项 OS 载荷保持原字节；更新后的重启及
 选择器固化结果随实测补充。
+最终可复现打包的选择器也已从默认菜单启动更新后的 Android，读到
+`androidboot.xboot_trial=files_android_v6`；七项受保护安装分区哈希未变，
+八核 timer 均前进，CPU 记录器 armed=1/frozen=0/suspect=0。
+主机 ACM 当轮遇到短暂 EACCES 未取得控制台，实际启动依据为系统内专用标记，
+不冒称这一轮执行过主机严格检查命令。此前的双文件严格检查有独立完整日志。
 更新后的 Linux 已重新开机，读到 `xboot.trial=files_linux_v6`、状态 running，
 另一角色及两个 previous 的哈希仍正确，已安装 boot_a 哈希不变。CPU P0、休眠稳定性、
 软件 fastboot 仍开放；本功能验收不等于整机日常稳定。
@@ -139,3 +144,14 @@ QEMU 交接使用测试载荷，不能当作真实 OS 或 OP8 UFS 验收。
 [驱动生命周期](https://docs.u-boot.org/en/latest/develop/driver-model/design.html)。
 
 第三系统 Windows 的 UEFI 交接缺口见 [接入方案](WINDOWS_CHAINLOAD_PLAN.md)。
+
+便携发布器、固定来源清单和本地更新说明已保存在手机私有 `/boot/xboot-store` 内，
+该安装核对了两个系统文件哈希不变。用户随后明确授权仅安装／必要回退 boot_a。候选已写入 boot_a，完整读回
+哈希与准备值一致；正常 fastboot reboot 后 Android 开机，独立文件标记符合预期，
+其余受保护分区哈希未变。安装后的 Linux 也通过正常菜单严格检查两个文件并启动，SSH 验证状态 running、
+`xboot.trial=files_linux_v6` 和 boot_a 原候选哈希。双系统的固化验收完成。
+
+本机 Android 的受控重启必须使用 `adb reboot normal`。空的 `adb reboot` 会产生
+`reboot,shell`，没有 normal 映射，会保留故障恢复预置标记并进入 recovery。
+本轮已按精确 boot UUID 关联持久 console，确认一次该路径；不能误报为 Linux
+启动失败或新的 CPU 锁死。所有八核在有序退出的 NMI 检查中响应。
