@@ -95,6 +95,12 @@ python3 scripts/bind_settings.py --fit selector.itb --fit-sha256 SHA256 \
   SCSI 刷新成功，进入 Linux 后原生工具读回正确，独立 OS 文件哈希不变。
 - 用户请求部署后，仅 boot_a 更新为记忆版；安装后读回哈希一致，未发送选择命令，
   真实倒计时 5 秒后自动启动记住的 Linux，SSH 验证状态 running 和第 4 代记录。
+- 安装版随后选择 Android，保存第 5 代记录；再次明确正常重启，在未发送选择命令的
+  情况下倒计时自动进入 Android。原生工具回读 last=android、timeout=5，状态文件
+  哈希保持不变。Linux 根分区未挂载时只读 e2fsck 返回 0；其余受保护分区哈希未变，
+  Android 八核 timer 前进且锁死记录器 armed=1/frozen=0/suspect=0。
+
+设置文件由引导器原位修改内容，文件 mtime 不代表最后保存时间，以记录 generation 为准。
 
 Android 的编译默认命令行与启动器参数合并后可能达到内核长度上限。诊断的
 xboot.settings_support/settings_generation 可从 `/sys/firmware/devicetree/base/chosen/bootargs`
