@@ -1,7 +1,8 @@
 # 独立 Android／Linux 启动镜像
 
 2026-10-26 当前方案：不改 GPT，复用现有未加密的 `linux_root` 文件系统。
-已安装的 `boot_a` 保持原样；新版选择器通过 `fastboot boot` 仅在 RAM 中试运行。
+选择器已安装到 `boot_a`，Android/Linux 均通过独立文件的正常开机验收；后续加入并验证
+[持久化设置](PERSISTENT_SETTINGS.md)。下面保留各阶段的测试证据和格式契约。
 默认构建不启用独立存储功能，使用 `--storage` 显式打开。
 
 ```text
@@ -106,7 +107,7 @@ python3 scripts/static_check.py --target op8 --build build/storage-device-op8-fi
   --sources xboot xboot_storage --output artifacts/storage-analyzer-NEW
 ```
 
-本轮主机测试 90 项、QEMU 存储场景 24 项（含文件、原始读取及强制内嵌救援）；
+独立 FIT 阶段主机测试 90 项、QEMU 存储场景 24 项（含文件、原始读取及强制内嵌救援）；
 OP8 实际编译参数下两份源文件通过 GCC `-fanalyzer` 和警告转错误检查。
 QEMU 交接使用测试载荷，不能当作真实 OS 或 OP8 UFS 验收。
 
@@ -129,7 +130,7 @@ QEMU 交接使用测试载荷，不能当作真实 OS 或 OP8 UFS 验收。
 `outputs/xboot-files-*`、`outputs/xboot-linux-metadata-*`，不提交设备日志或二进制。
 设备端顺序更新 Android、Linux 两文件后，每次均核对另一角色哈希不变及 previous
 哈希等于旧版。更新内容仅为启动测试标记，三项 OS 载荷保持原字节；更新后的重启及
-选择器固化结果随实测补充。
+选择器固化结果已在后面的安装验收记录中补齐。
 最终可复现打包的选择器也已从默认菜单启动更新后的 Android，读到
 `androidboot.xboot_trial=files_android_v6`；七项受保护安装分区哈希未变，
 八核 timer 均前进，CPU 记录器 armed=1/frozen=0/suspect=0。
