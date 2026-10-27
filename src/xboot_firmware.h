@@ -3,6 +3,40 @@
 #if CONFIG_IS_ENABLED(XBOOT_FIRMWARE)
 #include <u-boot/sha256.h>
 #include <u-boot/crc.h>
+#include <asm/cache.h>
+
+/* Tiny opt-in ownership breadcrumb in the already owned display surface.
+ * No allocation/probing, no invented physical mapping. Last hex code survives
+ * an intentional diagnostic halt; UEFI's existing bars replace the top area.
+ */
+void xboot_usb_fw_mark(u32 code)
+{
+#if CONFIG_IS_ENABLED(VIDEO)
+ struct udevice *dev;
+ struct video_priv *v;
+ static const u16 digit[16] = {0x7b6f,0x2492,0x73e7,0x73cf,0x5bc9,0x79cf,0x79ef,0x7249,0x7bef,0x7bcf,0x7bed,0x6bae,0x7927,0x6b6e,0x79e7,0x79e4};
+ if (uclass_find_first_device(UCLASS_VIDEO, &dev) || !dev || !device_active(dev)) return;
+ v = dev_get_uclass_priv(dev);
+ if (!v || v->bpix != VIDEO_BPP32 || v->rot || v->xsize < 300 || v->ysize < 400 ||
+     v->line_length < v->xsize * 4 || v->fb_size < (ulong)v->line_length * 400) return;
+ for (int y = 0; y < 64; y++) {
+  u32 *row = v->fb + (300 + y) * v->line_length;
+  for (int x = 0; x < 256; x++) row[x] = 0xff004040;
+ }
+ for (int n = 0; n < 2; n++) {
+  u16 bits = digit[(code >> (4 * (1 - n))) & 15];
+  for (int y = 0; y < 5; y++) for (int x = 0; x < 3; x++) {
+   if (!(bits & (1 << (14 - y * 3 - x)))) continue;
+   for (int dy = 0; dy < 8; dy++) {
+    u32 *row = v->fb + (312 + y * 8 + dy) * v->line_length;
+    for (int dx = 0; dx < 8; dx++) row[16 + n * 40 + x * 8 + dx] = 0xffffffff;
+   }
+  }
+ }
+ flush_dcache_range((ulong)v->fb + 300 * v->line_length,
+                    ALIGN((ulong)v->fb + 364 * v->line_length, ARCH_DMA_MINALIGN));
+#endif
+}
 
 static int xb_fw_data(const void *fit, int node, const char *key,
 		      const char *hash_key, const void **data, size_t *size)
@@ -55,6 +89,7 @@ static int xb_firmware(const void *fit, bool check_only)
 	phys_addr_t kernel = SZ_4G, rd = SZ_4G, dt = SZ_4G;
 	bool kr = false, rr = false, dr = false;
 	bool external = false;
+	bool usb_handoff = false;
 	struct xb_storage_blob blob = { 0 };
 	const char *format;
 	char command[128];
@@ -70,6 +105,11 @@ static int xb_firmware(const void *fit, bool check_only)
 		return CMD_RET_FAILURE;
 	}
 	format = xb_string(fit, node, "payload-format");
+	{
+		const char *usb = xb_string(fit, node, "usb-handoff");
+		if (usb && strcmp(usb, "qcom-sm8250-usb2-v1")) return CMD_RET_FAILURE;
+		usb_handoff = usb != NULL;
+	}
 	if (!format || (strcmp(format, "crc32-blob-v1") && strcmp(format, "fat32-v1")) ||
 	    xb_fw_data(fit, node, "firmware", "firmware-sha256", &image, &image_len)) {
 		puts("X-Boot firmware: unsupported format or invalid firmware hash\n");
@@ -131,13 +171,35 @@ static int xb_firmware(const void *fit, bool check_only)
 	if (env_set("bootargs", "") || env_set("initrd_high", "ffffffffffffffff") ||
 	    env_set("fdt_high", "ffffffffffffffff")) goto restore;
 	printf("X-Boot firmware: Image=%llx payload=%llx+%zx FDT=%llx\n", kernel + 0x80000, rd, payload_len, dt);
+	if (usb_handoff) {
+		u32 claim[3];
+		fdt32_t data[8];
+		puts("X-Boot firmware: preparing explicit USB2 resource ownership transfer\n");
+		xboot_usb_fw_mark(0xA0);
+		ret = xboot_usb_fw_handoff_prepare(claim);
+		if (ret) { xboot_usb_fw_mark(0xE1); goto restore; }
+		xboot_usb_fw_mark(0xA3);
+		data[0] = cpu_to_fdt32(1); data[1] = cpu_to_fdt32(7);
+		data[2] = 0; data[3] = cpu_to_fdt32(0x0a600000);
+		for (int i = 0; i < 3; i++) data[4+i] = cpu_to_fdt32(claim[i]);
+		data[7] = 0;
+		ret = fdt_setprop((void *)dt, chosen, "xboot,usb2-handoff", data, sizeof(data));
+		if (ret) goto restore;
+	}
 	ret = xb_usb_stop();
+	if (usb_handoff) xboot_usb_fw_mark(ret ? 0xE2 : 0xA4);
 	if (ret) goto restore;
+	if (usb_handoff && (ret = xboot_usb_fw_handoff_verify())) { xboot_usb_fw_mark(0xE3); goto restore; }
+	if (usb_handoff) xboot_usb_fw_mark(0xA5);
 	snprintf(command, sizeof(command), "booti %llx %llx:%zx %llx", kernel + 0x80000, rd, payload_len, dt);
 	asm volatile("mrs %0, daif\n\tmsr daifset, #0xf" : "=r" (old_daif) : : "memory");
 	ret = run_command(command, 0);
 	asm volatile("msr daif, %0" : : "r" (old_daif) : "memory");
 restore:
+	if (usb_handoff) {
+		puts("X-Boot firmware: USB ownership trial returned; retaining buffers/resources, hardware restart required\n");
+		for (;;) asm volatile("wfe" ::: "memory");
+	}
 	xb_usb_resume();
 	for (int i = 0; i < ARRAY_SIZE(keys); i++) env_set(keys[i], saved[i]);
 fail:
@@ -149,4 +211,6 @@ fail:
 	printf("X-Boot firmware: handoff did not complete (%d); no partition changes\n", ret);
 	return CMD_RET_FAILURE;
 }
+#else
+void xboot_usb_fw_mark(u32 code) { (void)code; }
 #endif

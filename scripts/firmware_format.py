@@ -55,7 +55,12 @@ def verify_binding(blob):
         raise ValueError("Firmware trial extent mismatch")
     if image[56:60] != b"ARMd" or struct.unpack_from("<QQQ", image, 8) != (0x80000, len(image), 8):
         raise ValueError("Firmware Image contract mismatch")
+    usb = tree.getprop(node, "usb-handoff", quiet=(libfdt.NOTFOUND,))
+    if usb != -libfdt.NOTFOUND and bytes(usb) != b"qcom-sm8250-usb2-v1\0":
+        raise ValueError("Unknown USB firmware ownership contract")
     result = {key: {"size": len(value), "sha256": hashlib.sha256(value).hexdigest()} for key, value in data.items()}
+    if usb != -libfdt.NOTFOUND:
+        result["usb-handoff"] = "qcom-sm8250-usb2-v1"
     if format_name == 'fat32-v1':
         if tree.getprop(node, 'payload', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND:
             raise ValueError('Mixed inline/external payload')

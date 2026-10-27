@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from usb_console import patch_usb_acm, patch_dwc3_qscratch
+from usb_console import patch_usb_acm, patch_dwc3_qscratch, patch_dwc3_firmware_core
 from menu_patch import patch_bootmenu, patch_menu_loop
 from keys_patch import patch_pmic_keys, patch_spmi_single_byte
 from phy_patch import patch_snps_resources
@@ -51,7 +51,7 @@ def prepare():
                  "drivers/usb/gadget/f_acm.c", "common/menu.c",
                  "cmd/xboot_menu.c", "cmd/xboot_menu.h", "cmd/xboot_menu_canvas.c",
                  "cmd/xboot_menu_canvas.h", "cmd/xboot_menu_font.h", "cmd/xboot_keys.c", "cmd/xboot_keys.h",
-                 "cmd/xboot_usb_state.h", "drivers/usb/dwc3/dwc3-generic.c",
+                 "cmd/xboot_usb_state.h", "drivers/usb/dwc3/dwc3-generic.c", "drivers/usb/dwc3/core.c",
                  "drivers/phy/qcom/phy-qcom-snps-femto-v2.c",
                  "drivers/clk/clk-stub.c", "drivers/clk/Makefile", "drivers/clk/xboot-rpmh-cxo.c",
                  "drivers/power/regulator/qcom-rpmh-regulator.c",                  "drivers/soc/qcom/rpmh.c",
@@ -179,6 +179,9 @@ def prepare():
     dest = "drivers/usb/dwc3/dwc3-generic.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_dwc3_qscratch(original))
+    dest = "drivers/usb/dwc3/core.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_dwc3_firmware_core(original))
     dest = "drivers/ufs/ufs-qcom.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_qcom_ufs(original))

@@ -56,6 +56,8 @@ static int g_dnl_register(const char *s) {
 static void g_dnl_unregister(void) { unregisters++; default_acm_function=NULL; }
 static void pr_err(const char *s, int r) { (void)s; (void)r; }
 static void schedule(void) { assert(0 && "start/tx must never wait for host"); }
+static bool firmware_owns_usb;
+static bool xboot_usb_fw_handoff_active(void) { return firmware_owns_usb; }
 /* ACTUAL_ACM_CODE */
 int main(void) {
     struct stdio_dev dev={0}; char data[512];
@@ -91,6 +93,12 @@ int main(void) {
     now=~(ulong)0-20; xboot_acm_set_handshake(&fake, ACM_CTRL_DTR);
     now=28; assert(acm_stdio_tstc(&dev)==0 && queues==1);
     now=29; assert(acm_stdio_tstc(&dev)==0 && queues==2);
+    /* Firmware owns a halted controller: even polling must not refill it. */
+    int before_interrupts=interrupts, before_queues=queues;
+    firmware_owns_usb=true;fake.tx_on=true;
+    acm_stdio_puts(&dev,"held");acm_stdio_tstc(&dev);
+    assert(interrupts==before_interrupts && queues==before_queues);
+    firmware_owns_usb=false;
     /* Stop releases DMA-owning UDC exactly once and invalidates console. */
     assert(acm_stdio_stop(&dev)==0 && !dev.priv && removes==1 && unregisters==1);
     assert(acm_stdio_stop(&dev)==0 && removes==1);

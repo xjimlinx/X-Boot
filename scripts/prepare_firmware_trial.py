@@ -44,6 +44,8 @@ def main():
     tree.resize(len(baseline) + len(firmware) + len(payload) + 4096)
     node = tree.add_subnode(0, "xboot-firmware")
     tree.setprop_str(node, "compatible", "xboot,uefi-arm64-v1")
+    if manifest.get("usb_log_probe") or manifest.get("usb_log"):
+        tree.setprop_str(node, "usb-handoff", "qcom-sm8250-usb2-v1")
     tree.setprop_str(node, "payload-format", "fat32-v1" if store else "crc32-blob-v1")
     for key, data in ((("firmware", firmware),) if store else (("firmware", firmware), ("payload", payload))):
         tree.setprop(node, key, data)

@@ -53,8 +53,14 @@ class UsbConsoleTest(unittest.TestCase):
                     'show', 'HEAD:drivers/usb/dwc3/dwc3-generic.c'], text=True)
         source = patch_dwc3_qscratch(upstream)
         start = source.index('static struct {\n\tvoid __iomem *base;')
-        end = source.index('#endif', start)
+        end = source.index('#endif', source.index('int xboot_usb_qscratch_state(bool restore)\n{', start))
         actual = source[start:end].replace('__iomem ', '')
+        # The handoff helpers precede this existing QSCRATCH helper. Exercise
+        # them separately; keep this harness focused on the original operation.
+        a = actual.index('bool xboot_usb_fw_handoff_active(void);')
+        b = actual.index('int xboot_usb_qscratch_state(bool restore);', a)
+        actual = actual[:a] + actual[b:]
+        actual = 'static bool xboot_fw_usb_hold;\n' + actual
         wrapper = (ROOT / 'tests/usb_qscratch.c').read_text()
         with tempfile.TemporaryDirectory(prefix='xboot-qscratch-') as temp:
             c = Path(temp) / 'qs.c'
