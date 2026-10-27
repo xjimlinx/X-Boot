@@ -13,7 +13,7 @@ X-Boot → UEFI → 1 MiB 载荷 CRC 验证，见 [交接里程碑](FIRMWARE-HAN
   └─ X-Boot 统一菜单及独立文件校验
        ├─ android.itb → Android 内核 → 现有 Android 系统
        ├─ linux.itb   → Linux 内核   → 现有 Linux 根分区
-       └─ UEFI 固件文件（未来）→ BootShim/专用交接 → OP8 Mu/EDK2
+       └─ UEFI 固件文件（RAM 交接已验证）→ BootShim/专用交接 → OP8 Mu/EDK2
                                                    └─ ESP / bootmgfw.efi
                                                         └─ winload.efi → Windows ARM64
 ```
@@ -59,7 +59,8 @@ flags bit3 等校验；BootShim+FD 的原始长度也大于单独的 FD_SIZE。
 
 相邻 Windows 工程现有 `prepare-firmware-payload.py` 可生成另一种独立 firmware
 Image：text_offset=0x80000、image_size=4 MiB、flags bit3，完整包括垫片及 FD。
-它保留原 ABL 头配方，并通过 13 项 ARM64 合成执行检查；尚未从 X-Boot 上机。
+它保留原 ABL 头配方，通过 13 项 ARM64 合成执行检查，并已从 X-Boot 在 OP8
+完成基础 UEFI 与 1 MiB 载荷交接验收；仍不是手机 WinPE 启动。
 这个明确的 ARM64 交接配方允许复用底层缓存／DMA 清理与 booti 跳转机制，
 无需放宽现有 Image 检查。但配置身份、外部大载荷验证及内存所有权仍必须走
 独立 firmware 命令，不能复用两个 OS 的状态记录与启动参数语义。
@@ -82,7 +83,6 @@ BootShim 会把 FD 复制到固定目标地址并跳转。新增路径需分别�
   大文件预载，再将实际 FAT/WinPE 载荷与 FDT 交给 UEFI；不走 ABL 的大 initrd 路径。
 - 将已通过的 UEFI 大内存诊断扩展为所需的分配与载荷生命周期管理，接入标准
   RAM disk/FAT、必要 ACPI/SMBIOS/运行时服务，再执行手机 WinPE 测试。
-- 验证 X-Boot 通用 firmware 交接后才能加入第三条可启动菜单；目前没有实现它。
 - 独立 firmware 命令的实机交接已通过，第三条菜单仍待实际 WinPE 启动验证后再加入。
 - 后续再准备 Windows 安装、存储和驱动验收。进入 UEFI、进入 WinPE、进入桌面、
   获得可用 GPU/网络/触摸/充电是不同里程碑，不能互相替代。
