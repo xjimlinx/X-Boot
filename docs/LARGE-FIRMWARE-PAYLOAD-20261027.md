@@ -71,3 +71,13 @@ USB退出阶段，**屏幕结果待确认**；不声称 wimboot、微软引导�
 该 RAM boot SHA-256：`9ebe90183a9bf8636fbbcf2b36f551aefe39022783948d4858474166fb9e44b9`。
 子镜像若返回会保留其 RAM 文件系统／回调对象并停住，避免提前清理仍存活的引用。
 下一轮仍需实际屏幕证据，不能把 X-Boot 已交接当作 EFI 执行成功。
+
+2026-10-27随后照片确认：组合高位1GiB发布、256MiB图案读回/释放及672MiB输入CRC
+均通过，文件首尾CRC匹配主机参考。实际停在 WIMBOOT LoadImage=Access Denied，
+尚未执行外部EFI。Windows-OP8 db47183 根据固定上游源码定位为在 DXE 驱动入口
+过早加载非FV镜像，被 EndOfDxe 前的第三方镜像策略拒绝；不是存储或载荷损坏。
+修正版注册真实诊断 BDS 入口，等上游 DXE dispatcher 返回后才按 PI 顺序发出
+EndOfDxe/ReadyToLock，LoadImage前再发 ReadyToBoot。Security2保持原样。
+主机实际上游策略重放及6项BDS生命周期、9项执行入口检查通过；修正版19模块
+构建／审计通过，RAM候选 2a154d7692d283ba0373d2fc41c10bfc27fabc7a24ce2ae25bd5b8d3a9bc3b08
+已临时发送，屏幕结果待确认。证据在 wimboot-bds-trial-v1/，不视为WinPE验收。
