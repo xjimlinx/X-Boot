@@ -55,3 +55,19 @@ QEMU 合成固件不代表 OP8 UEFI 或 Windows 启动。
 
 仍需标准 RAM disk/FAT、可供 Windows 使用的内存发布、ACPI/SMBIOS/运行时服务，
 再验证手机 WinPE。P0 0xa1e00000 根因保持开放；本轮不是日常稳定性验收。
+
+## 后续文件访问实机通过，执行候选待读屏
+
+相邻 Windows-OP8 0ee8626/417f6fe 的标准19模块 RAM disk/FAT 诊断随后通过，
+用户确认 RAMDISK FAT RESULT=PASS status=Success。它用 EFI 文件接口读取 EFI、
+BCD、SDI、WIM 四文件的首尾、检查定位和 EOF，完成关闭／断开／注销及输入全量
+CRC 不变检查；各文件首尾 CRC 本轮未抄录，不声称文件接口全量 WIM 校验。
+RAM boot SHA-256：`0d41f1451e151bc97668b035b283acd5160051cd6d2fcf939e15e30d250a9adc`；
+私有证据在 ramdisk-trial-v1/，源代码和边界在 Windows-OP8/docs/RAMDISK-FAT-PROBE-20261027.md。
+
+Windows-OP8 4c3d486 再组合输入映射与独立高位内存，显式尝试标准 LoadImage/StartImage
+进入固定上游 ARM64 wimboot。候选已 fastboot boot 发送并完成相同 UFS 读取／关闭／
+USB退出阶段，**屏幕结果待确认**；不声称 wimboot、微软引导器或手机 WinPE 已通过。
+该 RAM boot SHA-256：`9ebe90183a9bf8636fbbcf2b36f551aefe39022783948d4858474166fb9e44b9`。
+子镜像若返回会保留其 RAM 文件系统／回调对象并停住，避免提前清理仍存活的引用。
+下一轮仍需实际屏幕证据，不能把 X-Boot 已交接当作 EFI 执行成功。
