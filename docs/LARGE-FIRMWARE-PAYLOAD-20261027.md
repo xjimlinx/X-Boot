@@ -81,3 +81,13 @@ EndOfDxe/ReadyToLock，LoadImage前再发 ReadyToBoot。Security2保持原样。
 主机实际上游策略重放及6项BDS生命周期、9项执行入口检查通过；修正版19模块
 构建／审计通过，RAM候选 2a154d7692d283ba0373d2fc41c10bfc27fabc7a24ce2ae25bd5b8d3a9bc3b08
 已临时发送，屏幕结果待确认。证据在 wimboot-bds-trial-v1/，不视为WinPE验收。
+
+后续实机已确认 BDS 修正让 ARM64 wimboot 执行，微软引导器的未就绪服务错误继而
+通过上游 RAM 变量／计数／计时基准／软件看门狗候选推进到 BlInitializeLibrary
+C0000225/EFI_NOT_FOUND。最小本机 ACPI24模块候选再出现 Windows 标志和进度条，
+最后 Synchronous Exception at99a27818（用户文字，只有一行，无寄存器）。
+手机WinPE仍未通过。详见相邻 Windows-OP8/docs/RAM-SERVICES-20261027.md 及
+MINIMAL-ACPI-20261027.md；实际 loader 源码仍为3455b13。
+最新RAM候选1f6d87202a5b15f250ef56a001c8d5984cdc71ead903d5ff930a80f283c5f1c3，
+私有证据minimal-acpi-trial-v2/。用户现要求USB导出日志；UEFI设备端传输尚未适配，
+不能将已停止的X-Boot USB当作仍可用，也不能保留未停止的控制器DMA跨交接。
