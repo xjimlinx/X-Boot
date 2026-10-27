@@ -4,10 +4,13 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import sys
 
 import libfdt
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from firmware_format import working_control
 
 
 def fixture(firmware=False):
@@ -123,6 +126,39 @@ class RuntimeTest(unittest.TestCase):
         firmware = fixture(True)
         firmware.setprop_u32(0, "#address-cells", 1)
         self.assertEqual(self.run_merge(firmware).returncode, 1)
+
+    def test_firmware_working_reservations_preserve_early_import_headroom(self):
+        original = fixture()
+        modified = libfdt.Fdt(working_control(bytes(original.as_bytearray())))
+        self.assertGreaterEqual(modified.totalsize(), original.totalsize())
+        self.assertEqual(self.run_merge(fixture(True), modified).returncode, 0)
+        # Reproduce the first candidate's packaging bug using the actual
+        # importer, rather than assuming a static DTS compile implies a boot.
+        modified.pack()
+        self.assertEqual(self.run_merge(fixture(True), modified).returncode, 1)
+
+    def test_firmware_working_owner_covers_abl_log_without_nomap_alias(self):
+        modified = libfdt.Fdt(working_control(bytes(fixture().as_bytearray())))
+        firmware = fixture(True)
+        node = firmware.add_subnode(firmware.path_offset('/reserved-memory'), 'aboot-log')
+        firmware.setprop(node, 'reg', struct.pack('>QQ', 0x9fe00000, 0x200000))
+        result = self.run_merge(firmware, modified)
+        self.assertEqual(result.returncode, 0)
+        merged = libfdt.Fdt(result.stdout)
+        node = merged.first_subnode(merged.path_offset('/reserved-memory'))
+        count = 0
+        while node >= 0:
+            try:
+                reg = bytes(merged.getprop(node, 'reg'))
+                for off in range(0, len(reg), 16):
+                    base, size = struct.unpack_from('>QQ', reg, off)
+                    if base < 0xa0000000 and base + size > 0x9f800000:
+                        count += 1
+                        self.assertEqual((base, size), (0x9f800000, 0x800000))
+            except libfdt.FdtException:
+                pass
+            node = merged.next_subnode(node, quiet=(libfdt.NOTFOUND,))
+        self.assertEqual(count, 1)
 
     def test_op8_downstream_splash_label(self):
         firmware = fixture(True)

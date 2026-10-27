@@ -33,3 +33,10 @@ config XBOOT_STATE
 	  Experimental redundant settings, explicitly bound by GPT UUID, label,
 	  path, inode and file identity. Updates only an inactive owned 4KiB data
 	  record. Does not enable ext4 metadata writes, saveenv or A/B updates.
+
+config XBOOT_FIRMWARE
+	bool "Experimental dedicated ARM64 UEFI firmware handoff"
+	depends on CMD_XBOOT
+	help
+	  Explicit firmware identity, hashes and early working reservations.
+	  Does not add an OS role or persist a selection. RAM trials only.

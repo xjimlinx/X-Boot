@@ -58,6 +58,7 @@ def prepare():
                  "drivers/soc/qcom/rpmh-rsc.c",
                  "cmd/xboot_theme_generated.h"}
     generated.update({"cmd/xboot_settings.c", "cmd/xboot_settings.h"})
+    generated.add("cmd/xboot_firmware.h")
     generated.update({"cmd/xboot_storage.c", "cmd/xboot_storage.h",
                       "cmd/xboot_storage_bounds.h", "drivers/ufs/ufs-qcom.c",
                       "drivers/ufs/xboot_ufs_stop.h"})
@@ -69,6 +70,7 @@ def prepare():
     if unexpected:
         raise ValueError(f"unmanaged changes in pinned U-Boot checkout: {unexpected}")
     for dest, origin in (("cmd/xboot.c", "src/xboot.c"),
+                         ("cmd/xboot_firmware.h", "src/xboot_firmware.h"),
                          ("cmd/xboot_state.c", "src/xboot_state.c"),
                          ("cmd/xboot_state.h", "src/xboot_state.h"),
                          ("cmd/xboot_state_core.h", "src/xboot_state_core.h"),
@@ -189,14 +191,19 @@ def main():
     os.environ["KBUILD_BUILD_HOST"] = "host"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=("op8", "qemu"))
-    parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    parser.add_argument("--jobs", type=int, default=32)
     parser.add_argument("--output", type=Path, help="isolated host build directory inside X-Boot")
     parser.add_argument("--source", type=Path, help="build an existing standalone X-Boot U-Boot fork")
     parser.add_argument("--storage", action="store_true",
                         help="opt in to experimental read-only independent FIT stores")
     parser.add_argument("--state", action="store_true",
                         help="opt in to explicitly bound private persistent settings; implies --storage")
+    parser.add_argument("--firmware", action="store_true", help="experimental dedicated firmware command")
+    parser.add_argument("--firmware-autostart", action="store_true", help="RAM-trial firmware autostart; implies --firmware")
     args = parser.parse_args()
+    args.firmware |= args.firmware_autostart
+    if args.firmware and (args.state or args.source):
+        raise ValueError("Firmware trials require integration source and no persistent settings")
     if args.state:
         args.storage = True
     out = (args.output or ROOT / "build" / args.target).resolve()
@@ -211,6 +218,11 @@ def main():
             raise ValueError("standalone X-Boot target configuration missing")
     else:
         src = prepare()
+    if args.firmware_autostart:
+        path = src / "board/qualcomm/xboot.env"
+        lines = path.read_text().splitlines()
+        lines = ["menucmd=sleep 3; xboot firmware" if line.startswith("menucmd=") else line for line in lines]
+        path.write_text("\n".join(lines) + "\n")
     out.mkdir(parents=True, exist_ok=True)
     def make(*targets):
         run("make", "-C", src, f"O={out}", "CROSS_COMPILE=aarch64-linux-gnu-", *targets)
@@ -227,11 +239,17 @@ def main():
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_STORAGE")
     if args.state:
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_STATE")
+    if args.firmware:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_FIRMWARE")
     make("olddefconfig")
     if args.storage and "CONFIG_XBOOT_STORAGE=y" not in (out / ".config").read_text():
         raise ValueError("storage loader dependencies are not enabled")
     if args.state and "CONFIG_XBOOT_STATE=y" not in (out / ".config").read_text():
         raise ValueError("private settings dependencies are not enabled")
+    if args.firmware and "CONFIG_XBOOT_FIRMWARE=y" not in (out / ".config").read_text():
+        raise ValueError("firmware command dependencies are not enabled")
+    if args.firmware_autostart and "CONFIG_CMD_SLEEP=y" not in (out / ".config").read_text():
+        raise ValueError("firmware autostart requires the explicit console-attach delay")
     make(f"-j{args.jobs}")
     config = (out / ".config").read_text()
     required = ["CONFIG_CMD_XBOOT=y", "CONFIG_ENV_IS_NOWHERE=y", "CONFIG_SHA256=y"]

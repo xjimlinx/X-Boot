@@ -121,7 +121,7 @@ def header_id(kernel, ramdisk, vendor_tree):
     return digest.digest() + bytes(12)
 
 
-def selector_snapshot(blob):
+def selector_snapshot(blob, firmware_trial=False):
     """Compare complete fallback trees, allowing only a new store binding."""
     tree = libfdt.Fdt(blob)
 
@@ -133,13 +133,15 @@ def selector_snapshot(blob):
             props[value.name] = bytes(value)
             prop = tree.next_property_offset(prop, quiet=(libfdt.NOTFOUND,))
         children = {tree.get_name(child): snapshot(child) for child in subnodes(tree, node)
-                    if node != 0 or tree.get_name(child) not in ('xboot-stores', 'xboot-settings')}
+                    if node != 0 or tree.get_name(child) not in
+                    (('xboot-stores', 'xboot-settings', 'xboot-firmware') if firmware_trial else
+                     ('xboot-stores', 'xboot-settings'))}
         return props, children
 
     return snapshot(0)
 
 
-def repack(source, new_uboot, selector_fit=None):
+def repack(source, new_uboot, selector_fit=None, firmware_trial=False):
     if len(source) > MAX_IMAGE:
         raise ValueError("backup exceeds OP8 boot capacity")
     parts = boot_v2(source)
@@ -151,8 +153,15 @@ def repack(source, new_uboot, selector_fit=None):
         raise ValueError("source Android header ID mismatch")
     entries = verify_fit(parts["ramdisk"])
     fit = parts["ramdisk"] if selector_fit is None else selector_fit
-    if verify_fit(fit) != entries or selector_snapshot(fit) != selector_snapshot(parts["ramdisk"]):
+    if verify_fit(fit) != entries or selector_snapshot(fit, firmware_trial) != selector_snapshot(parts["ramdisk"], firmware_trial):
         raise ValueError("selector replacement changed fallback metadata or payloads")
+    if firmware_trial:
+        from firmware_format import verify_binding
+        if libfdt.Fdt(parts["ramdisk"]).path_offset('/xboot-firmware', quiet=(libfdt.NOTFOUND,)) >= 0:
+            raise ValueError("Firmware trial requires the ordinary installed selector baseline")
+        if b"X-Boot firmware:" not in new_uboot:
+            raise ValueError("Replacement lacks dedicated firmware support")
+        verify_binding(fit)
     dt_entries(parts["dtb"])
     old_raw, _ = arm64_image(parts["kernel"])
     old_end = uboot_extent(old_raw)
@@ -162,6 +171,10 @@ def repack(source, new_uboot, selector_fit=None):
             "oneplus,instantnoodle", "qcom,sm8250"}.issubset(
                 tree.getprop(0, "compatible").as_stringlist()):
         raise ValueError("missing or incompatible appended OP8 control DTB")
+    original_control = control
+    if firmware_trial:
+        from firmware_format import working_control
+        control = working_control(control)
     uboot_extent(new_uboot, nodtb=True)
     new_raw = new_uboot + control
     arm64_image(new_raw)
@@ -192,7 +205,9 @@ def repack(source, new_uboot, selector_fit=None):
         "boot_header_os_version": parts["os_version"], "boot_header_preserved": True,
         "preserved_header_exceptions": ["kernel_size", "id"] +
             (["ramdisk_size"] if selector_fit is not None else []),
-        "os_payloads_byte_identical": True, "embedded_control_dtb_byte_identical": True,
+        "os_payloads_byte_identical": True, "embedded_control_dtb_byte_identical": not firmware_trial,
+        "firmware_trial": firmware_trial,
+        "source_control_dtb_sha256": sha(original_control),
         "vendor_dtb_byte_identical": True, "source_sha256": sha(source),
         "image_sha256": sha(output), "image_bytes": len(output),
         "source_avb_footer_detected": source[-64:-60] == b"AVBf",

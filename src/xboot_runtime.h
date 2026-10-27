@@ -125,6 +125,20 @@ static int xb_runtime_merge(void *control, const void *firmware)
 				return -FDT_ERR_BADVALUE;
 			if (!size)
 				continue;
+			/* A firmware trial already excludes its whole working window.
+			 * Do not add an overlapping ABL subrange: this pinned LMB rejects
+			 * overlapping nonzero flags, even when both are NOMAP. Ordinary
+			 * control trees have no such owner and keep the existing import.
+			 */
+			{
+				int owner = fdt_path_offset(control, "/reserved-memory/xboot-uefi-working@9f800000"), bytes;
+				const void *owned = fdt_getprop(control, owner, "reg", &bytes);
+				if (owned && bytes == 16 && xb_rt_number(owned, 8) == 0x9f800000ULL &&
+				    xb_rt_number((const unsigned char *)owned + 8, 8) == 0x800000ULL &&
+				    fdt_getprop(control, owner, "no-map", NULL) &&
+				    base >= 0x9f800000ULL && base < 0xa0000000ULL && size <= 0xa0000000ULL - base)
+					continue;
+			}
 			snprintf(name, sizeof(name), "xboot-abl-reserved-%d", i);
 			dst = fdt_path_offset(control, "/reserved-memory");
 			dst = fdt_add_subnode(control, dst, name);

@@ -963,6 +963,8 @@ static void xb_probe(void)
 	xb_pon_dump();
 }
 
+#include "xboot_firmware.h"
+
 static int xb_prepare_state(const void *fit)
 {
 	struct xb_entry android, linux_entry;
@@ -986,6 +988,13 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 	const void *fit;
 	ulong size;
 	int states[2] = { 0, 0 };
+
+#if CONFIG_IS_ENABLED(XBOOT_FIRMWARE)
+	if (argc == 2 && (!strcmp(argv[1], "firmware") || !strcmp(argv[1], "firmware-check"))) {
+		if (xb_bundle(&fit, &size)) return CMD_RET_FAILURE;
+		return xb_firmware(fit, !strcmp(argv[1], "firmware-check"));
+	}
+#endif
 
 	if (argc == 2 && (!strcmp(argv[1], "menu") || !strcmp(argv[1], "settings") ||
 			 !strcmp(argv[1], "state") || !strcmp(argv[1], "state-save"))) {
