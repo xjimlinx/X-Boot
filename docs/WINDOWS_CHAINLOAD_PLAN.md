@@ -2,8 +2,9 @@
 
 2026-10-27，按相邻 `Windows-OP8` 的实机／模拟器证据更新设计记录。
 当前 X-Boot 支持 Android、Linux 两个角色；没有加入可启动的 Windows 菜单项，
-没有从 X-Boot 启动 Windows/UEFI、安装 Windows 或修改 GPT。
-相邻 Windows 工程已完成多轮 ABL 直接临时启动 UEFI，不能混同于 X-Boot 链式启动。
+没有安装 Windows 或修改 GPT。实验性独立 firmware 命令已在 RAM 候选完成
+X-Boot → UEFI → 1 MiB 载荷 CRC 验证，见 [交接里程碑](FIRMWARE-HANDOFF-20261027.md)。
+手机 Windows/WinPE 仍未启动，也未验证 UFS 读取后的固件交接。
 
 ## 可采用的链路
 
@@ -82,6 +83,7 @@ BootShim 会把 FD 复制到固定目标地址并跳转。新增路径需分别�
 - 将已通过的 UEFI 大内存诊断扩展为所需的分配与载荷生命周期管理，接入标准
   RAM disk/FAT、必要 ACPI/SMBIOS/运行时服务，再执行手机 WinPE 测试。
 - 验证 X-Boot 通用 firmware 交接后才能加入第三条可启动菜单；目前没有实现它。
+- 独立 firmware 命令的实机交接已通过，第三条菜单仍待实际 WinPE 启动验证后再加入。
 - 后续再准备 Windows 安装、存储和驱动验收。进入 UEFI、进入 WinPE、进入桌面、
   获得可用 GPU/网络/触摸/充电是不同里程碑，不能互相替代。
 
