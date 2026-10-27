@@ -63,9 +63,10 @@ UEFI FD：`9b529e5e5995ff39291d7380090752fd136b3c52d83b135328772464e7828e3d`；
 firmware Image：`dabf0e38948808d97bb0cb7d574a13a71c2b4fda272b9337d1d5f6c4c54601fa`。
 私有证据在 `artifacts/firmware-handoff-20261027-v1/trial-v4/`。
 
-已安装 boot_a 仍是预期的 b65eec23...，此次没有正常返回后重新读七项分区哈希。
+已安装 boot_a 仍是预期的 b65eec23...；随后进入既有 Linux，只读重查七项受保护
+分区哈希均匹配预期，原 Android/Linux FIT 和设置文件的哈希、大小、inode 未变。
 P0 根因保持开放，不将载荷校验当作日常稳定性证明。
 
-接下来加入受 PARTUUID、路径、大小、哈希和 LMB 约束的大文件预载，验证 UFS
-生命周期，再接 RAM disk/FAT 和 Windows 必需接口。当前不能直接携带 672 MiB
-载荷通过普通 ABL initrd，也不能声称已实现该大文件路径。
+后续大文件路径已实现并上机读取，详见[大载荷记录](LARGE-FIRMWARE-PAYLOAD-20261027.md)。
+普通 ABL initrd 仍不用于直接传递 672 MiB 数据；RAM disk/FAT 和 Windows 必需
+接口仍是下一阶段，不因本轮小载荷通过而视为完成。

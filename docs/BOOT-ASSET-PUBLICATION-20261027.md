@@ -25,5 +25,6 @@ root 所有权及0700权限，再通过固定目录 FD 操作。仅接受带内�
 本地预检、发布结果、前后文件身份保留在忽略的
 `artifacts/firmware-handoff-20261027-v1/linux-stage/`。
 
-当前仅证明新文件的受限、耐久发布；尚不代表 X-Boot 大文件读取、UEFI 大载荷交接
-或手机 WinPE 启动通过。后续必须在 Linux 正常同步并关闭文件系统后再做 U-Boot 读取。
+发布后已通过 Linux 正常同步／关机返回 fastboot，并在 RAM 候选中完成 X-Boot
+大文件读取、SHA-256 校验及 UFS 停止。UEFI 随后完整读回载荷，用户确认 PASS、CRC 均为 EF37D8C2；手机 WinPE
+尚未启动。见[大文件交接记录](LARGE-FIRMWARE-PAYLOAD-20261027.md)。

@@ -3,12 +3,31 @@
 """Explicit firmware trial binding and a single early working reservation."""
 import hashlib
 import struct
+import re
+import uuid
 import libfdt
 
 from formats import dtb
 
 WORKING = "/reserved-memory/xboot-uefi-working@9f800000"
 P0 = "/reserved-memory/xboot-cpu-p0@a1e00000"
+
+
+def verify_store(store):
+    for key in ('partuuid', 'fsuuid'):
+        if str(uuid.UUID(store[key])) != store[key].lower():
+            raise ValueError('Noncanonical store UUID')
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,35}', store['label']):
+        raise ValueError('Invalid store label')
+    if not re.fullmatch(r'[0-9a-f]{64}', store['sha256']):
+        raise ValueError('Invalid store hash')
+    if not isinstance(store['size'], int) or not 64 <= store['size'] <= 768 * 1024**2:
+        raise ValueError('Invalid external payload extent')
+    if not re.fullmatch(r'/boot/xboot-store/windows-[a-z0-9-]+-[0-9a-f]{16}\.img', store['path']) or len(store['path']) >= 256:
+        raise ValueError('Invalid private asset path')
+    if not store['path'].endswith(store['sha256'][:16] + '.img'):
+        raise ValueError('Asset path/hash mismatch')
+    return store
 
 
 def text(tree, node, name):
@@ -21,21 +40,33 @@ def text(tree, node, name):
 def verify_binding(blob):
     tree = libfdt.Fdt(blob)
     node = tree.path_offset("/xboot-firmware")
-    if text(tree, node, "compatible") != "xboot,uefi-arm64-v1" or text(tree, node, "payload-format") != "crc32-blob-v1":
+    format_name = text(tree, node, "payload-format")
+    if text(tree, node, "compatible") != "xboot,uefi-arm64-v1" or format_name not in ('crc32-blob-v1', 'fat32-v1'):
         raise ValueError("Firmware ABI mismatch")
     data = {}
-    for key in ("firmware", "payload"):
+    for key in (("firmware", "payload") if format_name == 'crc32-blob-v1' else ("firmware",)):
         value = bytes(tree.getprop(node, key))
         digest = bytes(tree.getprop(node, key + "-sha256"))
         if len(digest) != 32 or hashlib.sha256(value).digest() != digest:
             raise ValueError("Firmware binding SHA-256 mismatch")
         data[key] = value
-    image, payload = data["firmware"], data["payload"]
-    if len(image) != 4 * 1024**2 or not 64 <= len(payload) <= 4 * 1024**2:
+    image = data["firmware"]
+    if len(image) != 4 * 1024**2 or (format_name == 'crc32-blob-v1' and not 64 <= len(data['payload']) <= 4 * 1024**2):
         raise ValueError("Firmware trial extent mismatch")
     if image[56:60] != b"ARMd" or struct.unpack_from("<QQQ", image, 8) != (0x80000, len(image), 8):
         raise ValueError("Firmware Image contract mismatch")
-    return {key: {"size": len(value), "sha256": hashlib.sha256(value).hexdigest()} for key, value in data.items()}
+    result = {key: {"size": len(value), "sha256": hashlib.sha256(value).hexdigest()} for key, value in data.items()}
+    if format_name == 'fat32-v1':
+        if tree.getprop(node, 'payload', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND:
+            raise ValueError('Mixed inline/external payload')
+        store_node = tree.path_offset('/xboot-firmware/payload-store')
+        size = bytes(tree.getprop(store_node, 'size'))
+        digest = bytes(tree.getprop(store_node, 'sha256'))
+        if len(size) != 8 or len(digest) != 32:
+            raise ValueError('Malformed external extent/hash')
+        result['payload-store'] = verify_store({key: text(tree, store_node, key) for key in ('partuuid', 'label', 'fsuuid', 'path')} |
+                                              {'size': int.from_bytes(size, 'big'), 'sha256': digest.hex()})
+    return result
 
 
 def snapshot(tree, node=0, path="", omit_working=False):

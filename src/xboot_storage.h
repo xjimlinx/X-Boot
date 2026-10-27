@@ -11,6 +11,12 @@ struct xb_storage_image {
 	size_t size, allocated;
 };
 
+struct xb_storage_blob {
+	void *data;
+	phys_addr_t addr;
+	size_t size, allocated;
+};
+
 #if CONFIG_IS_ENABLED(XBOOT_STORAGE)
 int xb_storage_load(const char *uuid, const char *role,
 		    const char *label, const char *path,
@@ -18,6 +24,10 @@ int xb_storage_load(const char *uuid, const char *role,
 int xb_storage_close(void);
 bool xb_storage_safe(void);
 void xb_storage_release(struct xb_storage_image *image);
+int xb_storage_load_blob(const char *uuid, const char *label, const char *fsuuid,
+			 const char *path, u64 size, const unsigned char *sha256,
+			 struct xb_storage_blob *blob);
+void xb_storage_release_blob(struct xb_storage_blob *blob);
 #else
 static inline int xb_storage_load(const char *uuid, const char *role,
 				 const char *label, const char *path,
@@ -28,6 +38,10 @@ static inline int xb_storage_load(const char *uuid, const char *role,
 static inline int xb_storage_close(void) { return 0; }
 static inline bool xb_storage_safe(void) { return true; }
 static inline void xb_storage_release(struct xb_storage_image *image) { }
+static inline int xb_storage_load_blob(const char *uuid, const char *label, const char *fsuuid,
+			 const char *path, u64 size, const unsigned char *sha256,
+			 struct xb_storage_blob *blob) { return -ENOSYS; }
+static inline void xb_storage_release_blob(struct xb_storage_blob *blob) { }
 #endif
 
 #ifdef CONFIG_XBOOT_STATE

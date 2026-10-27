@@ -4,11 +4,12 @@
 import argparse
 import hashlib
 import json
+import struct
 from pathlib import Path
 import libfdt
 
 from formats import boot_v2
-from firmware_format import verify_binding
+from firmware_format import verify_binding, verify_store
 from repack_xboot import checked_file, repack, sha
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,7 @@ def main():
         parser.add_argument("--" + key, type=Path, required=True)
         parser.add_argument("--" + key + "-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--payload-store", type=Path, help="verified content-named Linux asset binding")
     args = parser.parse_args()
     source = checked_file(args.image, args.image_sha256)
     uboot = checked_file(args.uboot, args.uboot_sha256)
@@ -27,6 +29,9 @@ def main():
     manifest = json.loads((args.firmware.parent / "manifest.json").read_text())
     if manifest["image_sha256"] != sha(firmware) or not manifest.get("xboot_handoff"):
         raise ValueError("Firmware must be the explicitly prepared X-Boot consumer")
+    if bool(args.payload_store) != bool(manifest.get('large_payload')):
+        raise ValueError('Payload binding and firmware reader profile differ')
+    store = verify_store(json.loads(args.payload_store.read_text())) if args.payload_store else None
     output = args.output.resolve()
     if not output.is_relative_to(ROOT / "artifacts") or output.exists():
         raise ValueError("Choose a new ignored trial directory")
@@ -39,10 +44,16 @@ def main():
     tree.resize(len(baseline) + len(firmware) + len(payload) + 4096)
     node = tree.add_subnode(0, "xboot-firmware")
     tree.setprop_str(node, "compatible", "xboot,uefi-arm64-v1")
-    tree.setprop_str(node, "payload-format", "crc32-blob-v1")
-    for key, data in (("firmware", firmware), ("payload", payload)):
+    tree.setprop_str(node, "payload-format", "fat32-v1" if store else "crc32-blob-v1")
+    for key, data in ((("firmware", firmware),) if store else (("firmware", firmware), ("payload", payload))):
         tree.setprop(node, key, data)
         tree.setprop(node, key + "-sha256", hashlib.sha256(data).digest())
+    if store:
+        child = tree.add_subnode(node, 'payload-store')
+        for key in ('partuuid', 'label', 'fsuuid', 'path'):
+            tree.setprop_str(child, key, store[key])
+        tree.setprop(child, 'size', struct.pack('>Q', store['size']))
+        tree.setprop(child, 'sha256', bytes.fromhex(store['sha256']))
     tree.pack()
     selector = bytes(tree.as_bytearray())
     binding = verify_binding(selector)

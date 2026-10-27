@@ -13,6 +13,10 @@
 #include <scsi.h>
 #include <virtio.h>
 #include <linux/sizes.h>
+#include <u-boot/sha256.h>
+#if CONFIG_IS_ENABLED(FS_EXT4)
+#include <ext4fs.h>
+#endif
 #include "xboot_storage.h"
 #include "xboot_storage_bounds.h"
 #ifdef CONFIG_XBOOT_STATE
@@ -260,6 +264,75 @@ void xb_storage_release(struct xb_storage_image *image)
 		lmb_free(image->addr, image->allocated, LMB_NOOVERWRITE);
 	}
 	memset(image, 0, sizeof(*image));
+}
+
+void xb_storage_release_blob(struct xb_storage_blob *blob)
+{
+	/* A failed close may leave DMA active. Keep that allocation pinned. */
+	if (!xb_storage_safe()) return;
+	if (blob->allocated) {
+		unmap_sysmem(blob->data);
+		lmb_free(blob->addr, blob->allocated, LMB_NONE);
+	}
+	memset(blob, 0, sizeof(*blob));
+}
+
+int xb_storage_load_blob(const char *uuid, const char *label, const char *fsuuid,
+			 const char *path, u64 size, const unsigned char *sha256,
+			 struct xb_storage_blob *blob)
+{
+#if CONFIG_IS_ENABLED(FS_EXT4)
+	struct blk_desc *desc = NULL;
+	struct disk_partition part = { 0 };
+	unsigned char digest[SHA256_SUM_LEN];
+	char actual_uuid[37];
+	loff_t actual_size = 0, read = 0;
+	phys_addr_t address = SZ_4G;
+	int ret, partnum = 0, close_ret;
+
+	memset(blob, 0, sizeof(*blob));
+	if (!xb_storage_uuid(uuid) || !xb_storage_uuid(fsuuid) || !label || !*label ||
+	    strnlen(label, PART_NAME_LEN) == PART_NAME_LEN || !xb_storage_path(path) ||
+	    strncmp(path, "/boot/xboot-store/windows-", strlen("/boot/xboot-store/windows-")) ||
+	    !sha256 || size < 64 || size > 768ULL * 1024 * 1024) return -EINVAL;
+	ret = xb_storage_open();
+	if (ret) goto close;
+	ret = xb_storage_find(uuid, label, &desc, &part, &partnum);
+	if (ret) goto close;
+	if (!desc || partnum <= 0) { ret = -ENODEV; goto close; }
+	ret = fs_set_blk_dev_with_part(desc, partnum);
+	if (ret) goto close;
+	if (fs_get_type() != FS_TYPE_EXT || ext4fs_uuid(actual_uuid) || strcasecmp(actual_uuid, fsuuid)) {
+		ret = -EINVAL; goto close;
+	}
+	ret = fs_size(path, &actual_size);
+	fs_close();
+	if (ret || actual_size < 0 || (u64)actual_size != size) { ret = ret ? ret : -EFBIG; goto close; }
+	if (lmb_alloc_mem(LMB_MEM_ALLOC_MAX, SZ_4K, &address, ALIGN(size, SZ_4K), LMB_NONE)) {
+		ret = -ENOMEM; goto close;
+	}
+	blob->addr = address; blob->size = size; blob->allocated = ALIGN(size, SZ_4K);
+	blob->data = map_sysmem(address, blob->allocated);
+	if (address < 0xc0000000ULL || address >= SZ_4G || blob->allocated > SZ_4G - address) {
+		ret = -ENOMEM; goto close;
+	}
+	printf("X-Boot firmware: reading verified ext4 asset %s (%llu bytes)\n", path, size);
+	ret = fs_set_blk_dev_with_part(desc, partnum);
+	if (!ret) ret = fs_read(path, address, 0, size, &read);
+	fs_close();
+	if (ret || read < 0 || (u64)read != size) { ret = ret ? ret : -EIO; goto close; }
+	sha256_csum_wd(blob->data, blob->size, digest, CHUNKSZ_SHA256);
+	if (memcmp(digest, sha256, sizeof(digest))) { ret = -EBADMSG; goto close; }
+	puts("X-Boot firmware: external payload SHA-256 verified\n");
+close:
+	fs_close();
+	close_ret = xb_storage_close();
+	if (close_ret) return close_ret; /* Retain buffers if DMA state is unknown. */
+	if (ret) xb_storage_release_blob(blob);
+	return ret;
+#else
+	return -ENOSYS;
+#endif
 }
 
 #ifdef CONFIG_XBOOT_STATE

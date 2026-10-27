@@ -16,21 +16,25 @@ from firmware_format import working_control
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(build, output, name, blob, control, expected, forbidden):
+def run(build, output, name, blob, control, expected, forbidden, disk=None, timeout=25):
     fit = output / (name + '.itb');fit.write_bytes(blob)
-    proc = subprocess.Popen(['qemu-system-aarch64','-M','virt,gic-version=3','-cpu','cortex-a72','-m','3G',
+    command = ['qemu-system-aarch64','-M','virt,gic-version=3','-cpu','cortex-a72','-m','3G',
         '-nographic','-monitor','none','-nic','none','-bios',str(build/'u-boot.bin'),'-dtb',str(control),
-        '-device',f'loader,file={fit},addr=0x48000000'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-    data=bytearray();deadline=time.monotonic()+25
+        '-device',f'loader,file={fit},addr=0x48000000']
+    if disk:
+        command += ['-drive',f'if=none,file={disk},format=raw,id=store,readonly=on','-device','virtio-blk-pci,drive=store']
+    proc = subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    data=bytearray();deadline=time.monotonic()+timeout
     def wait(needle,offset=0):
         while needle not in data[offset:]:
+            if offset and b'X-Boot> ' in data[offset:]:raise RuntimeError(name+' returned before expected result')
             if time.monotonic()>deadline or proc.poll() is not None:raise RuntimeError(name+' timed out')
             if select.select([proc.stdout],[],[],.1)[0]:data.extend(os.read(proc.stdout.fileno(),65536))
     try:
         wait(b'X-Boot> ')
         for command in ('setenv xboot_addr 48000000',f'setenv xboot_size {len(blob):x}'):
             before=len(data);proc.stdin.write((command+'\n').encode());proc.stdin.flush();wait(b'X-Boot> ',before)
-        proc.stdin.write(b'xboot firmware\n');proc.stdin.flush();wait(expected.encode())
+        before=len(data);proc.stdin.write(b'xboot firmware\n');proc.stdin.flush();wait(expected.encode(),before)
         if forbidden.encode() in data:raise RuntimeError(name+' unexpected firmware handoff')
         print('PASS',name)
     finally:
