@@ -10,21 +10,28 @@ import struct
 from capture_op8_boot_stage import ROOT, ADDRESS, decode as decode_stage
 from sahara_memory_debug import Sahara64, Usbfs, parse_table, usb_targets
 
-OFFSET, SIZE, MAGIC = 160, 152, 0x315452384f
+OFFSET, SIZE, MAGIC = 160, 248, 0x315452384f
 NAMES = ('get_time', 'set_time', 'reset_system', 'get_variable', 'set_variable',
-         'set_virtual_address_map', 'convert_pointer', 'query_variable_info')
+         'set_virtual_address_map', 'convert_pointer', 'query_variable_info',
+         'get_wakeup_time', 'set_wakeup_time', 'get_next_high_monotonic_count',
+         'get_next_variable_name', 'update_capsule', 'query_capsule_capabilities')
 
 
 def decode(data):
-    if len(data) != SIZE:
+    if len(data) not in (152, SIZE):
         raise ValueError('Invalid runtime contract length')
-    magic, version, size, *items = struct.unpack('<QII8Q8I8I2I', data)
-    pointers, types, attrs = items[:8], items[8:16], items[16:24]
-    checksum, reserved = items[24:]
-    if magic != MAGIC or version != 1 or size != SIZE or reserved or any(a not in (0, 1) for a in attrs):
+    magic, version, size = struct.unpack_from('<QII', data)
+    count = 8 if (version, size) == (1, 152) else 14 if (version, size) == (2, SIZE) else 0
+    if magic != MAGIC or not count or len(data) < size:
+        raise ValueError('Invalid runtime contract header')
+    data = data[:size]
+    _, _, _, *items = struct.unpack(f'<QII{count}Q{count}I{count}I2I', data)
+    pointers, types, attrs = items[:count], items[count:2*count], items[2*count:3*count]
+    checksum, reserved = items[3*count:]
+    if reserved or any(a not in (0, 1) for a in attrs):
         raise ValueError('Invalid runtime contract')
     tag = bytearray(data)
-    tag[144:148] = bytes(4)
+    tag[size - 8:size - 4] = bytes(4)
     h = 2166136261
     for byte in tag:
         h = ((h ^ byte) * 16777619) & 0xffffffff

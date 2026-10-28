@@ -30,6 +30,8 @@ def compare(record, manifest):
             raise ValueError('Invalid or duplicate QEMU service')
         baseline[name] = {'pointer': ptr, 'memory_type': int(typ, 16), 'runtime_attribute': bool(int(attr, 16))}
     op8 = decode(record)['services']
+    if set(op8) != set(NAMES):
+        raise ValueError('OP8 snapshot predates the full 14-service audit')
     differences = []
     for name in NAMES:
         a, b = op8[name], baseline[name]
