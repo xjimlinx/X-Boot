@@ -2,7 +2,7 @@
 """Check strict marker decoding and truncation/corruption rejection."""
 import struct
 from capture_op8_boot_stage import MAGIC, decode
-for stage in range(1,6):
+for stage in range(1,8):
  data=bytearray(struct.pack('<Q6I',MAGIC,1,32,stage,~stage&0xffffffff,0,0))
  h=2166136261
  for b in data:h=((h^b)*16777619)&0xffffffff

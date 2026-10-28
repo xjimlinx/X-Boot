@@ -6,7 +6,7 @@ from sahara_memory_debug import Sahara64, Usbfs, parse_table, usb_targets
 ROOT=Path(__file__).resolve().parents[1]
 ADDRESS=0x98b00000
 MAGIC=0x314547415453384f
-STAGES={1:'input-preflight-complete',2:'wimboot-entered',3:'exit-boot-services-notified',4:'fatal-trampoline-entered',5:'start-image-returned'}
+STAGES={1:'input-preflight-complete',2:'wimboot-entered',3:'exit-boot-services-notified',4:'fatal-trampoline-entered',5:'start-image-returned',6:'exit-boot-services-returned-success',7:'exit-boot-services-returned-error'}
 
 def decode(data):
     if len(data)!=32: raise ValueError('invalid marker length')
