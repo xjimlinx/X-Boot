@@ -14,6 +14,9 @@ def reject(fn,*args):
  except ValueError:return
  raise AssertionError('invalid dump metadata accepted')
 t=table([(0,1,LOW+0x1000)]);assert table_info(t)==1 and find_entry(t,0,1)==LOW+0x1000
+cpus=table([(0,0,LOW+0x1000),(1,0,LOW+0x2000),(7,0,LOW+0x3000)])
+assert find_entry(cpus,1,0)==LOW+0x2000 and find_entry(cpus,7,0)==LOW+0x3000
+reject(find_entry,cpus,2,0)
 reject(table_info,t[:-1]);reject(find_entry,table([(0,1,LOW+0x1000),(0,1,LOW+0x2000)]),0,1)
 reject(find_entry,table([(0,1,HIGH)]),0,1);reject(find_entry,t,1,1)
 d=bytearray(56);struct.pack_into('<II',d,0,0x13,SYS_MAGIC);struct.pack_into('<QQ',d,40,LOW,2048)

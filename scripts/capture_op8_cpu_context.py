@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded CPU0 dump-table capture from the current OP8 900e session.
+"""Bounded per-CPU dump-table capture from the current OP8 900e session.
 
 The table can persist from a previous OS; a valid structure is not freshness
 proof. Only the advertised DBI dump reservation is read, never full DDR.
@@ -43,7 +43,7 @@ def read_table(reader,addr):
     return reader.memory(bounded(addr,8+48*count),8+48*count)
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--resume',type=Path,required=True);ap.add_argument('--output',type=Path,required=True);args=ap.parse_args();os.umask(0o077)
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--resume',type=Path,required=True);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--cpu',type=int,choices=range(8),default=0);args=ap.parse_args();os.umask(0o077)
     p=args.resume.resolve();out=args.output.resolve()
     if not p.is_relative_to(ROOT/'artifacts') or not out.is_relative_to(ROOT/'artifacts') or out.exists():raise ValueError('Need new private artifact output')
     state=json.loads((p/'session.private.json').read_text());table=(p/'table.bin').read_bytes();imem=(p/'OCIMEM.BIN').read_bytes();targets=usb_targets()
@@ -53,7 +53,7 @@ def main():
     try:
         reader=Sahara64(device);root=read_table(reader,root_addr)
         apps_addr=find_entry(root,0,1);apps=read_table(reader,apps_addr)
-        descriptor_addr=find_entry(apps,0,0);descriptor=reader.memory(descriptor_addr,56)
+        descriptor_addr=find_entry(apps,args.cpu,0);descriptor=reader.memory(descriptor_addr,56)
         address,length=cpu_descriptor(descriptor);data=reader.memory(address,length)
     finally:device.close()
     fd=os.open(out,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_CLOEXEC,0o600)
@@ -65,5 +65,5 @@ def main():
             view=view[n:]
         os.fsync(fd)
     finally:os.close(fd)
-    print(json.dumps({'bytes':len(data),'version':'1.3','sha256':hashlib.sha256(data).hexdigest(),'freshness':'unverified'}))
+    print(json.dumps({'cpu':args.cpu,'bytes':len(data),'version':'1.3','sha256':hashlib.sha256(data).hexdigest(),'freshness':'unverified'}))
 if __name__=='__main__':main()
