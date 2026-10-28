@@ -10,7 +10,6 @@ import subprocess
 from usb_console import patch_usb_acm, patch_dwc3_qscratch, patch_dwc3_firmware_core
 from menu_patch import patch_bootmenu, patch_menu_loop
 from keys_patch import patch_pmic_keys, patch_spmi_single_byte, patch_spmi_read_timeout, patch_spmi_v5_owner, patch_spmi_write_timeout
-from p0_patch import patch_lmb_p0
 from phy_patch import patch_snps_resources
 from rpmh_patch import patch_pm8150_usb_supplies, patch_rpmh_clock_stub, patch_rpmh_sync, patch_rpmh_rsc
 from storage_patch import patch_qcom_ufs
@@ -129,7 +128,7 @@ def prepare():
 			lmb_reserve(start, end - start, LMB_NOOVERWRITE);
 	}
 '''
-    (src / dest).write_text(patch_lmb_p0(original.replace(anchor, anchor + addition)))
+    (src / dest).write_text(original.replace(anchor, anchor + addition))
     dest = "cmd/bootmenu.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_bootmenu(original))
