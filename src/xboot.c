@@ -21,6 +21,7 @@
 #include <dm/uclass-internal.h>
 #include <dm/ofnode.h>
 #include <power/pmic.h>
+#include <spmi/spmi.h>
 #include <asm/global_data.h>
 #include <asm/io.h>
 #include <asm/unaligned.h>
@@ -49,6 +50,41 @@ struct xb_entry {
 };
 
 static bool xb_reset_pending;
+
+#if CONFIG_IS_ENABLED(XBOOT_FIRMWARE) && CONFIG_IS_ENABLED(SPMI)
+/* RAM-trial diagnostic only: no PMIC writes, role changes or power control. */
+static int xb_typec_status(void)
+{
+	static const u8 offsets[] = { 0x06, 0x08, 0x0a, 0x0b };
+	struct udevice *bus;
+	ofnode node;
+	u32 ee;
+	int ret, i;
+
+	if (fdt_node_check_compatible(gd->fdt_blob, 0, "oneplus,instantnoodle"))
+		return CMD_RET_FAILURE;
+	node = ofnode_path("/soc@0/spmi@c440000");
+	if (!ofnode_valid(node) ||
+	    !ofnode_device_is_compatible(node, "qcom,spmi-pmic-arb") ||
+	    ofnode_read_u32(node, "qcom,ee", &ee) || ee != 0)
+		return CMD_RET_FAILURE;
+	ret = uclass_get_device_by_ofnode(UCLASS_SPMI, node, &bus);
+	if (ret) {
+		printf("Type-C SPMI bus unavailable: %d\n", ret);
+		return CMD_RET_FAILURE;
+	}
+	for (i = 0; i < ARRAY_SIZE(offsets); i++) {
+		ret = spmi_reg_read(bus, 2, 0x15, offsets[i]);
+		if (ret < 0) {
+			printf("Type-C status %02x read failed: %d\n", offsets[i], ret);
+			return CMD_RET_FAILURE;
+		}
+		printf("Type-C status %02x=%02x\n", offsets[i], ret);
+	}
+	puts("Type-C status: sequential sample, not an atomic snapshot\n");
+	return CMD_RET_SUCCESS;
+}
+#endif
 
 /* Stop gadget DMA before handing hardware ownership to the selected kernel. */
 static int xb_usb_stop(void)
@@ -988,6 +1024,11 @@ static int do_xboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 	const void *fit;
 	ulong size;
 	int states[2] = { 0, 0 };
+
+#if CONFIG_IS_ENABLED(XBOOT_FIRMWARE) && CONFIG_IS_ENABLED(SPMI)
+	if (argc == 2 && !strcmp(argv[1], "typec-status"))
+		return xb_typec_status();
+#endif
 
 #if CONFIG_IS_ENABLED(XBOOT_FIRMWARE)
 	if (argc == 2 && (!strcmp(argv[1], "firmware") || !strcmp(argv[1], "firmware-check"))) {
