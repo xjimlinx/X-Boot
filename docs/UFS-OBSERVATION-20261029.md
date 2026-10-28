@@ -16,3 +16,14 @@ byte-identical Android/Linux fallback payloads, and the already published
 Setup payload. It is not a flashable image. Pre-stop state does not prove
 that a warm handoff is safe: descriptor lifetime, power, SMMU and ownership
 must be designed and validated separately.
+
+The opt-in candidate was temporarily booted on OP8 after matching fastboot
+identity, unlocked state, slot and candidate hash. Its captured pre-stop report
+was `CAP=1587031f VER=00000300 HCS=0000010f HCE=00000001`,
+`IE=00070ef5 IS=00000000 TRRS=00000001 TRDB=00000000 TMRRS=00000001
+TMDB=00000000`. X-Boot then reported controller stop result 0 and proceeded
+to USB ownership transfer. These are sequential register reads, not an atomic
+snapshot; no conclusion about interrupt or DMA stability across handoff is
+established. In particular the observed HCI version differs from the Exynos
+miniport's explicit 2.1-only warm-state check; its vendor assumptions are not
+an OP8 driver. Physical Windows UFS access and installation remain unverified.
