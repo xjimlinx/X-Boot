@@ -46,8 +46,8 @@ The subsequent 60-second delayed read was photographed by the user after the
 PC cable was disconnected: `06=00 08=00 0a=c3 0b=02`. At the read time the
 MISC byte indicates CC_ATTACHED=0, VBUS_DETECT=0 and DEBOUNCE_DONE=0; SM has
 vSafe0V=1 and vSafe5V=0. Orientation is not meaningful as an attachment
-when CC_ATTACHED=0. Whether the dock was already physically connected at the
-precise sampling time is awaiting user confirmation. The sample is in X-Boot,
+when CC_ATTACHED=0. The user confirmed that the dock was already connected at
+the time of the sample. The sample is in X-Boot,
 not Windows, and cannot by itself distinguish the cause of the missing attach
 or prove that the dock failed to provide power. No role or PMIC writes were
 issued by the diagnostic. Linux's working TCPM actively manages dual roles;
