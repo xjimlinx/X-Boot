@@ -69,10 +69,11 @@ class StorageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="xboot-storage-") as work:
             source, binary = Path(work) / "storage.c", Path(work) / "storage"
             source.write_text(harness)
-            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-                            "-fsanitize=address,undefined", "-no-pie", "-I", str(ROOT / "src"),
-                            str(source), "-o", str(binary)], check=True)
-            subprocess.run([str(binary)], check=True)
+            for flags in ([], ["-DCONFIG_XBOOT_UFS_OBSERVE"]):
+                subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                                "-fsanitize=address,undefined", "-no-pie", "-I", str(ROOT / "src"),
+                                *flags, str(source), "-o", str(binary)], check=True)
+                subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
 
     def test_patch_refuses_a_different_driver(self):
         original = subprocess.check_output(["git", "-C", str(ROOT / "external/u-boot"),
