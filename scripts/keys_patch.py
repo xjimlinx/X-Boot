@@ -41,6 +41,15 @@ def patch_spmi_read_timeout(source):
     return source[:start] + body + source[end:]
 
 
+def patch_spmi_v5_owner(source):
+    """Use Linux's v5 peripheral owner table offset; leave v7 unchanged."""
+    return replace_once(source,
+        '\tuint32_t cnfg = readl(priv->spmi_cnfg + ARB_CHANNEL_OFFSET(i));',
+        '\t/* v5 owner table starts at 0x700; v7 starts at zero. */\n'
+        '\tuint32_t cnfg = readl(priv->spmi_cnfg +\n'
+        '\t\t\t       (priv->arb_ver == V5 ? 0x700 : 0) + ARB_CHANNEL_OFFSET(i));')
+
+
 def patch_pmic_keys(source):
     """Apply after build.patch_pmic_gpio; configure input from explicit DT state."""
     source = replace_once(source,

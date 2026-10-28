@@ -52,3 +52,13 @@ not Windows, and cannot by itself distinguish the cause of the missing attach
 or prove that the dock failed to provide power. No role or PMIC writes were
 issued by the diagnostic. Linux's working TCPM actively manages dual roles;
 this single passive firmware sample does not implement or validate that path.
+
+The pinned U-Boot `msm_spmi_channel_map_v5` reads the v5 owner field at
+`cnfg + 4*APID`, whereas ACK 6.18 uses `cnfg + 0x700 + 4*APID`. Both
+locations were read in this X-Boot session for APIDs 31, 35, 37 and were zero;
+therefore the observed differences do not establish that this bug caused the
+dock failure. `patch_spmi_v5_owner` corrects the v5 offset in future builds
+and deliberately leaves the existing v7 path unchanged. A host fake-MMIO test
+exercises the transformed upstream function with different owners and verifies
+its v7 address remains unchanged. This change has not been booted on the phone
+and does not change the currently installed bootloader or close the CPU P0.
