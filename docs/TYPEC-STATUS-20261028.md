@@ -33,17 +33,18 @@ console attached, and no diagnostic was run. A second RAM build used
 `--typec-console` to provide an eight-second attach window and enter the
 console instead of selecting an OS. Its boot image SHA-256 is
 `a66230d179c9b656cffba410b74534a65fca9bc75ef3545729cfe152544e7b12`.
-With the phone connected to the PC, `xboot typec-status` succeeded and returned
-`06=08 08=00 0a=39 0b=2b`. This is a sequential firmware-time sample and is
-not evidence of dock attachment, Windows role or VBUS output. No PMIC write
-was issued and no partition was flashed. Dock comparison is still pending.
-Using the ACK status bit definitions, that PC-cable sample reports attached,
+The first photographed `xboot typec-status` returned
+`06=08 08=00 0a=39 0b=2b`. The user later clarified that the dock was
+connected for both photographed samples; do not treat the first as a
+confirmed PC-cable baseline. This is a sequential firmware-time sample, not
+proof of Windows role or actual VBUS output. No PMIC write was issued and no
+partition was flashed. Using the ACK status bit definitions, that sample reports attached,
 CC2 orientation, debounce done, VBUS detected, sink mode, default Rp and
 vSafe5V. These are observed status bits in X-Boot, not measurements of actual
 voltage, sustained current or Windows behavior.
 
-The subsequent 60-second delayed read was photographed by the user after the
-PC cable was disconnected: `06=00 08=00 0a=c3 0b=02`. At the read time the
+The subsequent 60-second delayed read was photographed by the user:
+`06=00 08=00 0a=c3 0b=02`. At the read time the
 MISC byte indicates CC_ATTACHED=0, VBUS_DETECT=0 and DEBOUNCE_DONE=0; SM has
 vSafe0V=1 and vSafe5V=0. Orientation is not meaningful as an attachment
 when CC_ATTACHED=0. The user confirmed that the dock was already connected at
