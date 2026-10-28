@@ -203,8 +203,11 @@ def main():
                         help="opt in to explicitly bound private persistent settings; implies --storage")
     parser.add_argument("--firmware", action="store_true", help="experimental dedicated firmware command")
     parser.add_argument("--firmware-autostart", action="store_true", help="RAM-trial firmware autostart; implies --firmware")
+    parser.add_argument("--typec-console", action="store_true", help="RAM-trial console with time to attach; implies --firmware")
     args = parser.parse_args()
-    args.firmware |= args.firmware_autostart
+    if args.firmware_autostart and args.typec_console:
+        raise ValueError("firmware autostart and Type-C console are mutually exclusive")
+    args.firmware |= args.firmware_autostart or args.typec_console
     if args.firmware and (args.state or args.source):
         raise ValueError("Firmware trials require integration source and no persistent settings")
     if args.state:
@@ -221,10 +224,11 @@ def main():
             raise ValueError("standalone X-Boot target configuration missing")
     else:
         src = prepare()
-    if args.firmware_autostart:
+    if args.firmware_autostart or args.typec_console:
         path = src / "board/qualcomm/xboot.env"
         lines = path.read_text().splitlines()
-        lines = ["menucmd=sleep 3; xboot firmware" if line.startswith("menucmd=") else line for line in lines]
+        command = "menucmd=sleep 8; xboot menu-console" if args.typec_console else "menucmd=sleep 3; xboot firmware"
+        lines = [command if line.startswith("menucmd=") else line for line in lines]
         path.write_text("\n".join(lines) + "\n")
     out.mkdir(parents=True, exist_ok=True)
     def make(*targets):
@@ -251,7 +255,7 @@ def main():
         raise ValueError("private settings dependencies are not enabled")
     if args.firmware and "CONFIG_XBOOT_FIRMWARE=y" not in (out / ".config").read_text():
         raise ValueError("firmware command dependencies are not enabled")
-    if args.firmware_autostart and "CONFIG_CMD_SLEEP=y" not in (out / ".config").read_text():
+    if (args.firmware_autostart or args.typec_console) and "CONFIG_CMD_SLEEP=y" not in (out / ".config").read_text():
         raise ValueError("firmware autostart requires the explicit console-attach delay")
     make(f"-j{args.jobs}")
     config = (out / ".config").read_text()

@@ -26,3 +26,14 @@ fastboot disconnected USB and subsequently enumerated as Qualcomm 900e. Seven
 bounded crash records were captured before one Sahara reset request; this
 happened before the new candidate ran and is not a Type-C diagnostic result.
 No result is inferred from the host build. The CPU hard-lockup P0 remains open.
+
+Subsequently Linux `systemctl reboot --reboot-argument=bootloader` reached
+fastboot. The first RAM diagnostic automatically chose Android before the
+console attached, and no diagnostic was run. A second RAM build used
+`--typec-console` to provide an eight-second attach window and enter the
+console instead of selecting an OS. Its boot image SHA-256 is
+`a66230d179c9b656cffba410b74534a65fca9bc75ef3545729cfe152544e7b12`.
+With the phone connected to the PC, `xboot typec-status` succeeded and returned
+`06=08 08=00 0a=39 0b=2b`. This is a sequential firmware-time sample and is
+not evidence of dock attachment, Windows role or VBUS output. No PMIC write
+was issued and no partition was flashed. Dock comparison is still pending.
