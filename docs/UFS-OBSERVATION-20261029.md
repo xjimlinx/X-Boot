@@ -27,3 +27,16 @@ snapshot; no conclusion about interrupt or DMA stability across handoff is
 established. In particular the observed HCI version differs from the Exynos
 miniport's explicit 2.1-only warm-state check; its vendor assumptions are not
 an OP8 driver. Physical Windows UFS access and installation remain unverified.
+
+An additional opt-in `--ufs-smmu-observe` build reads the inherited OP8 SMMU
+stream-match records for SIDs 0x0e0 and 0x4e0 before the ordinary UFS stop and
+before UEFI SEC can detach streams. It reports all matching SMRs/S2CRs and,
+when the recorded bank and register offsets are within the diagnostic MMIO
+window, its CBAR/SCTLR. It does not change a stream or preserve a context. A
+fake-MMIO host test checks the bounded scan and rejects invalid identification;
+that does not prove MMIO access is safe on the phone. Any inaccessible MMIO
+may abort the diagnostic, so this candidate requires review before a temporary
+trial and remains untested. A new RAM-only image with SHA-256
+`93907dfea38134547ad01de23dca9ae299944ed10129d020bdac136261ead7d4` was
+prepared and its Android/Linux fallback payloads remained byte-identical.
+The image has not been sent to the phone or written to any partition.

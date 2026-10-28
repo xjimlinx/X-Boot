@@ -42,6 +42,14 @@ config XBOOT_UFS_OBSERVE
 	  normal shutdown. Does not change the shutdown or expose UFS to an OS.
 	  Intended only for explicit diagnostic RAM builds.
 
+config XBOOT_UFS_SMMU_OBSERVE
+	bool "Report inherited OP8 UFS stream mappings"
+	depends on XBOOT_UFS_OBSERVE
+	help
+	  Read the SM8250 SMMU identification and matching UFS stream registers
+	  before shutdown. Does not alter any mapping or preserve a DMA context.
+	  Diagnostic RAM builds only; inaccessible MMIO can abort the system.
+
 config XBOOT_FIRMWARE
 	bool "Experimental dedicated ARM64 UEFI firmware handoff"
 	depends on CMD_XBOOT

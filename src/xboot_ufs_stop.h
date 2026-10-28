@@ -2,6 +2,10 @@
 #ifndef XBOOT_UFS_STOP_H
 #define XBOOT_UFS_STOP_H
 
+#ifdef CONFIG_XBOOT_UFS_SMMU_OBSERVE
+#include "xboot_ufs_smmu_observe.h"
+#endif
+
 /*
  * UFSHCI legacy queues: disable interrupts/queues, reset HCE, then read back.
  * No descriptor or destination memory may be released until this succeeds.
@@ -11,6 +15,9 @@ static int xb_ufs_stop(struct ufs_hba *hba)
 {
 	unsigned int tries;
 
+#ifdef CONFIG_XBOOT_UFS_SMMU_OBSERVE
+	xb_ufs_smmu_observe();
+#endif
 #ifdef CONFIG_XBOOT_UFS_OBSERVE
 	/* Standard read-only status registers while clocks are still acquired. */
 	printf("UFS pre-stop: CAP=%08x VER=%08x HCS=%08x HCE=%08x\n",

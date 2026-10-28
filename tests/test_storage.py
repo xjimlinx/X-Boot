@@ -14,6 +14,14 @@ import libfdt
 
 
 class StorageTest(unittest.TestCase):
+    def test_smmu_snapshot_bounded_fake_mmio(self):
+        with tempfile.TemporaryDirectory(prefix="xboot-ufs-smmu-") as work:
+            binary = Path(work) / "snapshot"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-no-pie", "-I", str(ROOT / "src"),
+                            str(ROOT / "tests/ufs_smmu_observe.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
+
     def test_actual_close_failure_stays_latched(self):
         source = (ROOT / "src/xboot_storage.c").read_text()
         functions = source[source.index("static bool xb_storage_opened"):

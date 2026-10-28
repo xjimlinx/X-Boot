@@ -61,7 +61,7 @@ def prepare():
     generated.add("cmd/xboot_firmware.h")
     generated.update({"cmd/xboot_storage.c", "cmd/xboot_storage.h",
                       "cmd/xboot_storage_bounds.h", "drivers/ufs/ufs-qcom.c",
-                      "drivers/ufs/xboot_ufs_stop.h"})
+                      "drivers/ufs/xboot_ufs_stop.h", "drivers/ufs/xboot_ufs_smmu_observe.h"})
     generated.update({"cmd/xboot_state.c", "cmd/xboot_state.h",
                       "cmd/xboot_state_core.h", "cmd/xboot_state_extent.h"})
     status = subprocess.check_output(["git", "-C", str(src), "status", "--porcelain=v1",
@@ -79,6 +79,7 @@ def prepare():
                          ("cmd/xboot_storage.h", "src/xboot_storage.h"),
                          ("cmd/xboot_storage_bounds.h", "src/xboot_storage_bounds.h"),
                          ("drivers/ufs/xboot_ufs_stop.h", "src/xboot_ufs_stop.h"),
+                         ("drivers/ufs/xboot_ufs_smmu_observe.h", "src/xboot_ufs_smmu_observe.h"),
                          ("cmd/xboot_settings.c", "src/xboot_settings.c"),
                          ("cmd/xboot_settings.h", "src/xboot_settings.h"),
                          ("cmd/xboot_keys.c", "src/xboot_keys.c"),
@@ -205,7 +206,9 @@ def main():
     parser.add_argument("--firmware-autostart", action="store_true", help="RAM-trial firmware autostart; implies --firmware")
     parser.add_argument("--typec-console", action="store_true", help="RAM-trial console with time to attach; implies --firmware")
     parser.add_argument("--ufs-observe", action="store_true", help="RAM diagnostic: report pre-stop UFSHCI state; implies --storage")
+    parser.add_argument("--ufs-smmu-observe", action="store_true", help="RAM diagnostic: read inherited UFS SMMU streams; implies --ufs-observe")
     args = parser.parse_args()
+    args.ufs_observe |= args.ufs_smmu_observe
     if args.ufs_observe:
         if args.target != "op8" or args.source:
             raise ValueError("UFS observation requires the OP8 integration source")
@@ -255,6 +258,8 @@ def main():
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_FIRMWARE")
     if args.ufs_observe:
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_OBSERVE")
+    if args.ufs_smmu_observe:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_SMMU_OBSERVE")
     make("olddefconfig")
     if args.storage and "CONFIG_XBOOT_STORAGE=y" not in (out / ".config").read_text():
         raise ValueError("storage loader dependencies are not enabled")
@@ -264,6 +269,8 @@ def main():
         raise ValueError("firmware command dependencies are not enabled")
     if args.ufs_observe and "CONFIG_XBOOT_UFS_OBSERVE=y" not in (out / ".config").read_text():
         raise ValueError("UFS observation dependencies are not enabled")
+    if args.ufs_smmu_observe and "CONFIG_XBOOT_UFS_SMMU_OBSERVE=y" not in (out / ".config").read_text():
+        raise ValueError("UFS SMMU observation dependencies are not enabled")
     if (args.firmware_autostart or args.typec_console) and "CONFIG_CMD_SLEEP=y" not in (out / ".config").read_text():
         raise ValueError("firmware autostart requires the explicit console-attach delay")
     make(f"-j{args.jobs}")
