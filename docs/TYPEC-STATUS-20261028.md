@@ -21,6 +21,8 @@ tests.test_spmi_timeout tests.test_keys`, seven tests passed. OP8 firmware +
 storage candidate built with 32 jobs. Temporary image prepared from the
 verified installed boot backup with unchanged OS payloads and DTBs. No flash.
 Image SHA-256: `96295b79b7263e480ba402a5225577ce5fccdb048befe548e17f1f2583ea5f6c`.
-Hardware status: pending; software request to enter fastboot disconnected USB
-without immediate re-enumeration. No result is inferred from the host build.
-The CPU hard-lockup P0 remains open.
+Hardware status: pending; the installed selector's software request to enter
+fastboot disconnected USB and subsequently enumerated as Qualcomm 900e. Seven
+bounded crash records were captured before one Sahara reset request; this
+happened before the new candidate ran and is not a Type-C diagnostic result.
+No result is inferred from the host build. The CPU hard-lockup P0 remains open.
