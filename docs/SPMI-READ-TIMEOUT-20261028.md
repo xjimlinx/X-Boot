@@ -13,3 +13,16 @@ error and stuck-zero status; existing single-byte SPMI and PMIC key tests also
 passed. An OP8 firmware-autostart candidate compiled. No phone has run this
 candidate, and there is no evidence that this loop caused any observed phone
 lockup. It is not a fix for the separate CPU hard-lockup P0.
+# Write-channel follow-up
+
+The pinned U-Boot write path also waited indefinitely for a nonzero SPMI
+status. The build patch now bounds that poll to 1000 one-microsecond delays;
+the ACK 6.18 driver uses a 1000 us PMIC-arbiter timeout. If the write has not
+completed, its actual PMIC outcome is uncertain. The patched U-Boot driver
+therefore latches a bus-wide `write_stuck` flag and rejects later reads and
+writes on the same driver instance instead of issuing more commands. No
+controller recovery is implemented by this patch. A software poll limit cannot
+bound a single MMIO operation that itself hangs, nor prove device state after a
+timeout. A host fake-MMIO test exercises the transformed upstream write path,
+success, error, timeout and subsequent bus lockout. This does not establish a
+real-phone timeout or fix the CPU P0; the changed build is not yet phone-tested.

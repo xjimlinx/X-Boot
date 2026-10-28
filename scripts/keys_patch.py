@@ -50,6 +50,35 @@ def patch_spmi_v5_owner(source):
         '\t\t\t       (priv->arb_ver == V5 ? 0x700 : 0) + ARB_CHANNEL_OFFSET(i));')
 
 
+def patch_spmi_write_timeout(source):
+    """Stop polling and block further I/O after an indeterminate write."""
+    source = replace_once(source, '\tu32 arb_ver;\n',
+                          '\tu32 arb_ver;\n\tbool write_stuck; /* requires controller recovery */\n')
+    start = source.index('static int msm_spmi_write(')
+    end = source.index('static int msm_spmi_read(', start)
+    body = source[start:end]
+    body = replace_once(body, '\tuint32_t reg = 0;\n',
+                        '\tuint32_t reg = 0;\n\tunsigned int tries;\n')
+    body = replace_once(body, '\tif (usid >= SPMI_MAX_SLAVES)\n',
+                        '\tif (priv->write_stuck)\n\t\treturn -EIO;\n\n'
+                        '\tif (usid >= SPMI_MAX_SLAVES)\n')
+    body = replace_once(body, '\treg = 0;\n\twhile (!reg) {\n'
+                        '\t\treg = readl(priv->spmi_chnls + ch_offset +\n'
+                        '\t\t\t    SPMI_REG_STATUS);\n\t}\n',
+                        '\treg = 0;\n\tfor (tries = 0; tries < 1000; tries++) {\n'
+                        '\t\treg = readl(priv->spmi_chnls + ch_offset + SPMI_REG_STATUS);\n'
+                        '\t\tif (reg)\n\t\t\tbreak;\n\t\tudelay(1);\n\t}\n'
+                        '\tif (!reg) {\n\t\tpriv->write_stuck = true;\n\t\treturn -ETIMEDOUT;\n\t}\n')
+    source = source[:start] + body + source[end:]
+    start = source.index('static int msm_spmi_read(')
+    end = source.index('static struct dm_spmi_ops msm_spmi_ops', start)
+    body = source[start:end]
+    body = replace_once(body, '\tif (usid >= SPMI_MAX_SLAVES)\n',
+                        '\tif (priv->write_stuck)\n\t\treturn -EIO;\n\n'
+                        '\tif (usid >= SPMI_MAX_SLAVES)\n')
+    return source[:start] + body + source[end:]
+
+
 def patch_pmic_keys(source):
     """Apply after build.patch_pmic_gpio; configure input from explicit DT state."""
     source = replace_once(source,
