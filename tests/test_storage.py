@@ -14,6 +14,19 @@ import libfdt
 
 
 class StorageTest(unittest.TestCase):
+    def test_warm_probe_preserves_hce_and_falls_back_to_cold_stop(self):
+        registers = (ROOT / "external/u-boot/drivers/ufs/ufshci.h").read_text()
+        registers = registers[registers.index("/* UFSHCI Registers */"):
+                              registers.index("/* Controller capability masks */")]
+        harness = (ROOT / "tests/ufs_warm_probe.c").read_text().replace("/* UFSHCI_REGISTERS */", registers)
+        with tempfile.TemporaryDirectory(prefix="xboot-ufs-warm-") as work:
+            source, binary = Path(work) / "warm.c", Path(work) / "warm"
+            source.write_text(harness)
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-no-pie", "-I", str(ROOT / "src"),
+                            str(source), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
+
     def test_smmu_snapshot_bounded_fake_mmio(self):
         with tempfile.TemporaryDirectory(prefix="xboot-ufs-smmu-") as work:
             binary = Path(work) / "snapshot"

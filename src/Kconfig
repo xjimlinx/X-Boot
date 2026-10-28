@@ -50,6 +50,13 @@ config XBOOT_UFS_SMMU_OBSERVE
 	  before shutdown. Does not alter any mapping or preserve a DMA context.
 	  Diagnostic RAM builds only; inaccessible MMIO can abort the system.
 
+config XBOOT_UFS_WARM_PROBE
+	bool "Probe UFS queue quiescence before ordinary shutdown"
+	depends on XBOOT_UFS_OBSERVE
+	help
+	  Stop queues and check their doorbells while HCE is still enabled, then
+	  run the existing full shutdown. Does not hand a live controller to an OS.
+
 config XBOOT_FIRMWARE
 	bool "Experimental dedicated ARM64 UEFI firmware handoff"
 	depends on CMD_XBOOT

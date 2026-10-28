@@ -207,8 +207,9 @@ def main():
     parser.add_argument("--typec-console", action="store_true", help="RAM-trial console with time to attach; implies --firmware")
     parser.add_argument("--ufs-observe", action="store_true", help="RAM diagnostic: report pre-stop UFSHCI state; implies --storage")
     parser.add_argument("--ufs-smmu-observe", action="store_true", help="RAM diagnostic: read inherited UFS SMMU streams; implies --ufs-observe")
+    parser.add_argument("--ufs-warm-probe", action="store_true", help="RAM diagnostic: check queue stop before full UFS shutdown; implies --ufs-observe")
     args = parser.parse_args()
-    args.ufs_observe |= args.ufs_smmu_observe
+    args.ufs_observe |= args.ufs_smmu_observe or args.ufs_warm_probe
     if args.ufs_observe:
         if args.target != "op8" or args.source:
             raise ValueError("UFS observation requires the OP8 integration source")
@@ -260,6 +261,8 @@ def main():
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_OBSERVE")
     if args.ufs_smmu_observe:
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_SMMU_OBSERVE")
+    if args.ufs_warm_probe:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_WARM_PROBE")
     make("olddefconfig")
     if args.storage and "CONFIG_XBOOT_STORAGE=y" not in (out / ".config").read_text():
         raise ValueError("storage loader dependencies are not enabled")
@@ -271,6 +274,8 @@ def main():
         raise ValueError("UFS observation dependencies are not enabled")
     if args.ufs_smmu_observe and "CONFIG_XBOOT_UFS_SMMU_OBSERVE=y" not in (out / ".config").read_text():
         raise ValueError("UFS SMMU observation dependencies are not enabled")
+    if args.ufs_warm_probe and "CONFIG_XBOOT_UFS_WARM_PROBE=y" not in (out / ".config").read_text():
+        raise ValueError("UFS warm probe dependencies are not enabled")
     if (args.firmware_autostart or args.typec_console) and "CONFIG_CMD_SLEEP=y" not in (out / ".config").read_text():
         raise ValueError("firmware autostart requires the explicit console-attach delay")
     make(f"-j{args.jobs}")

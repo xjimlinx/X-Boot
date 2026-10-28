@@ -40,3 +40,16 @@ trial and remains untested. A new RAM-only image with SHA-256
 `93907dfea38134547ad01de23dca9ae299944ed10129d020bdac136261ead7d4` was
 prepared and its Android/Linux fallback payloads remained byte-identical.
 The image has not been sent to the phone or written to any partition.
+
+An opt-in `--ufs-warm-probe` now attempts to stop interrupt and both legacy
+queues while HCE stays enabled and verifies the doorbells are clear. It then
+always attempts the existing full controller shutdown; it does not hand warm
+UFS to firmware or Windows. A failed warm probe remains a failure even if full
+shutdown succeeds, so the existing storage poison guard prevents handoff and
+retains allocations. Fake-register tests cover warm success, normal shutdown
+and a stuck doorbell followed by full shutdown. The combined SMMU/queue probe
+RAM image SHA-256 is
+`9a57fa65abf384d321093e0a78e0152490b561112fd9ee0fc45e924be3fa26ef`;
+it retains byte-identical OS fallbacks and has not been run on the phone.
+Read-only SMMU observation and queue register writes are distinct operations;
+this diagnostic writes controller registers but does not issue media commands.
