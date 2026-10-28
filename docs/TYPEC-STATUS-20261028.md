@@ -62,3 +62,16 @@ and deliberately leaves the existing v7 path unchanged. A host fake-MMIO test
 exercises the transformed upstream function with different owners and verifies
 its v7 address remains unchanged. This change has not been booted on the phone
 and does not change the currently installed bootloader or close the CPU P0.
+
+Additional read-only inspection in the same X-Boot session compared all 512
+map entries and both owner-table positions. Of 352 nonzero map entries, 268
+had different low-three-bit owner fields. A host replay of the pinned U-Boot
+first-match/first-EE0 selection found 337 unique PPIDs, with 238 selected
+entries marked EE0 by the old offset but showing another owner at the ACK v5
+offset, 15 marked non-EE0 where the ACK offset showed EE0, and five PPIDs
+selecting a different APID after correction. These are mapping/permission
+classifications, not proof that any PMIC write occurred, was accepted, caused
+damage, or caused the CPU P0. The actual controller access policy and the
+meaning of other raw values still need independent hardware documentation.
+The current live RAM build and installed selector remain unmodified; only
+future builds contain the fix. Raw device data is kept outside Git.
