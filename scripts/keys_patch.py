@@ -22,6 +22,25 @@ def patch_spmi_single_byte(source):
     return source
 
 
+def patch_spmi_read_timeout(source):
+    """Bound only read-channel completion polling; keep writes unchanged."""
+    source = replace_once(source, '#include <linux/errno.h>\n',
+                          '#include <linux/errno.h>\n#include <linux/delay.h>\n') if '#include <linux/errno.h>\n' in source else replace_once(
+        source, '#include <errno.h>\n', '#include <errno.h>\n#include <linux/delay.h>\n')
+    start = source.index('static int msm_spmi_read(')
+    end = source.index('static struct dm_spmi_ops msm_spmi_ops', start)
+    body = source[start:end]
+    body = replace_once(body, '\tuint32_t reg = 0;\n',
+                        '\tuint32_t reg = 0;\n\tunsigned int tries;\n')
+    body = replace_once(body, '\treg = 0;\n\twhile (!reg) {\n'
+                        '\t\treg = readl(priv->spmi_obs + ch_offset + SPMI_REG_STATUS);\n\t}\n',
+                        '\treg = 0;\n\tfor (tries = 0; tries < 1000; tries++) {\n'
+                        '\t\treg = readl(priv->spmi_obs + ch_offset + SPMI_REG_STATUS);\n'
+                        '\t\tif (reg)\n\t\t\tbreak;\n\t\tudelay(1);\n\t}\n'
+                        '\tif (!reg)\n\t\treturn -ETIMEDOUT;\n')
+    return source[:start] + body + source[end:]
+
+
 def patch_pmic_keys(source):
     """Apply after build.patch_pmic_gpio; configure input from explicit DT state."""
     source = replace_once(source,

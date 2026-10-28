@@ -9,7 +9,7 @@ import subprocess
 
 from usb_console import patch_usb_acm, patch_dwc3_qscratch, patch_dwc3_firmware_core
 from menu_patch import patch_bootmenu, patch_menu_loop
-from keys_patch import patch_pmic_keys, patch_spmi_single_byte
+from keys_patch import patch_pmic_keys, patch_spmi_single_byte, patch_spmi_read_timeout
 from phy_patch import patch_snps_resources
 from rpmh_patch import patch_pm8150_usb_supplies, patch_rpmh_clock_stub, patch_rpmh_sync, patch_rpmh_rsc
 from storage_patch import patch_qcom_ufs
@@ -159,7 +159,7 @@ def prepare():
     (src / dest).write_text(patch_pmic_keys(patch_pmic_gpio(original)))
     dest = "drivers/spmi/spmi-msm.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
-    (src / dest).write_text(patch_spmi_single_byte(original))
+    (src / dest).write_text(patch_spmi_read_timeout(patch_spmi_single_byte(original)))
     dest = "drivers/phy/qcom/phy-qcom-snps-femto-v2.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_snps_resources(original))
