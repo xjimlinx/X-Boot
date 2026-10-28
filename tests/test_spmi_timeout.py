@@ -30,13 +30,17 @@ class SpmiTimeoutTest(unittest.TestCase):
 int main(void) {
     struct udevice dev={&priv}; priv.spmi_obs=0x200000; priv.spmi_chnls=0x100000; priv.arb_ver=V5;
     priv.channel_map[0][0xc5]=SPMI_CHANNEL_VALID;
-    assert(msm_spmi_write(&dev,0,0xc5,6,0x33)==0 && delays==0 && !priv.write_stuck);
-    read_status=2; assert(msm_spmi_write(&dev,0,0xc5,6,0x44)==-EIO && !priv.write_stuck);
+    assert(msm_spmi_write(&dev,0,0xc5,6,0x33)==0 && delays==0 && !priv.bus_stuck);
+    read_status=2; assert(msm_spmi_write(&dev,0,0xc5,6,0x44)==-EIO && !priv.bus_stuck);
     read_status=0; assert(msm_spmi_write(&dev,0,0xc5,6,0x55)==-ETIMEDOUT);
-    assert(delays==1000 && priv.write_stuck);
+    assert(delays==1000 && priv.bus_stuck);
     command_bytes=0; read_status=1;
     assert(msm_spmi_write(&dev,0,0xc5,6,0x66)==-EIO && command_bytes==0);
     assert(msm_spmi_read(&dev,0,0xc5,6)==-EIO && command_bytes==0);
+    priv.bus_stuck=false; read_status=0; delays=0;
+    assert(msm_spmi_read(&dev,0,0xc5,6)==-ETIMEDOUT && priv.bus_stuck && delays==1000);
+    command_bytes=0; read_status=1;
+    assert(msm_spmi_write(&dev,0,0xc5,6,0x77)==-EIO && command_bytes==0);
     puts("bounded write and bus lockout after uncertain completion passed");
     return 0;
 }
