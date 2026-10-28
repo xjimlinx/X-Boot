@@ -28,3 +28,10 @@ root 所有权及0700权限，再通过固定目录 FD 操作。仅接受带内�
 发布后已通过 Linux 正常同步／关机返回 fastboot，并在 RAM 候选中完成 X-Boot
 大文件读取、SHA-256 校验及 UFS 停止。UEFI 随后完整读回载荷，用户确认 PASS、CRC 均为 EF37D8C2；手机 WinPE
 尚未启动。见[大文件交接记录](LARGE-FIRMWARE-PAYLOAD-20261027.md)。
+
+2026-10-28：新增 `windows-winpe-fat-1d8654d475e7fd16.img`，通过同一
+新文件发布器写入并完整读回 SHA-256；原 WinPE 文件及 Android/Linux FIT
+哈希仍匹配。该载荷在 wimboot FAT 中增加两份诊断脚本，原始 WIM 不变；
+QEMU 已执行至设备枚举并返回提示符，实机尚待验证。Linux 收到正常重启
+请求后没有返回 ADB/fastboot，已请求硬件按键恢复。不能根据较早的历史
+哈希声称启动选择状态文件在本轮保持不变。
