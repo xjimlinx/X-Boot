@@ -37,3 +37,7 @@ With the phone connected to the PC, `xboot typec-status` succeeded and returned
 `06=08 08=00 0a=39 0b=2b`. This is a sequential firmware-time sample and is
 not evidence of dock attachment, Windows role or VBUS output. No PMIC write
 was issued and no partition was flashed. Dock comparison is still pending.
+Using the ACK status bit definitions, that PC-cable sample reports attached,
+CC2 orientation, debounce done, VBUS detected, sink mode, default Rp and
+vSafe5V. These are observed status bits in X-Boot, not measurements of actual
+voltage, sustained current or Windows behavior.
