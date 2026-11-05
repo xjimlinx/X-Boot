@@ -33,6 +33,16 @@ Thus those initialization prerequisites passed on that retry. The final screen
 has not yet been reported; disconnect alone cannot distinguish successful
 handoff from failure. No USB-close race is established by this observation.
 
+Subsequent user observation: the phone is now in WinPE and recognizes the
+dock. The last host-issued boot was the held-console retry of RAM image
+`a6db4a66a4d0fd0d50f8a11ee5cc94f8a530f453eacb7ce34ae435b8b8bd6f03`.
+There is no live image attestation or confirmation of intervening manual
+boots. Crucially, the revised `9d14185b...` stop-helper candidate below has
+only been prepared, never sent to the phone. Do not credit that new code for
+this result or declare either the USB-close hypothesis or the E1 cause proven.
+The report establishes visible WinPE and dock recognition; sustained power,
+input, hotplug and device-to-PC communication are separate observations.
+
 ## Source difference and candidate
 
 The old bridge clears DCTL.RunStop and polls DSTS.DevCtrlHlt without ending
