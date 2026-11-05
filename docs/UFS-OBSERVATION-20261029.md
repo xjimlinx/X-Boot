@@ -230,6 +230,26 @@ inconsistent success records. No image upload or storage command is sent.
 Ten producer storage regressions, two report-decoder tests and ten packaging
 regressions passed; the 32-job ARM64 producer build passed. The consumer's
 actual SEC parser/conditional detach test, memory-map lifecycle test and
-14-module firmware audit passed. Hardware ownership transfer is pending;
-the earlier original-owner NOP milestone does not establish this handoff.
+14-module firmware audit passed. The paired hardware trial subsequently passed;
+the earlier original-owner NOP milestone remains a separate test.
 See sibling Windows-OP8/docs/UFS-POWER-HANDOFF-20261105.md for consumer scope.
+
+The RAM image `74d6d34822710824d9bfec5f786d7fcb22b3caa1185f214619ad4e5d9c02e27b`
+used producer `82b139d` (U-Boot SHA-256
+`dedef9874de4ce0898934a29a1959da11d5a2f771915ff180b7ac5d0cf124ccb`)
+and consumer `9a760ba` (firmware Image
+`366c1d17618e50c306cbdec2ce1a5bf965feda8c92ab115714c4eb9d3b4522fa`).
+Actual firmware entry/conditional SEC detach/DXE comparison completed. The
+304-byte exported report passed fresh trial nonce/checksum, all stages (15),
+status 0 and complete claim/live equality. Private evidence is in
+`artifacts/ufs-power-handoff-stage-20261105-v1`.
+
+The debug-export transition was the intentional report watchdog, not an
+unsolicited hardlockup. One bound Sahara reset succeeded; fastboot was not
+observed, and the phone subsequently enumerated as existing Linux. No boot_a
+rewrite or new payload file was needed. The trial starts no consumer DMA and
+qualifies no physical media access. Next is consumer-owned buffers and an
+actual NOP response before restricted read-only storage integration. The
+UniXNU 8T source comparison in sibling Windows-OP8 confirms the relevance of
+retaining clocks/PHY/DMA reachability, but its HCE-enabled XNU takeover cannot
+be copied directly into this stopped-controller UEFI/Windows lifecycle.
