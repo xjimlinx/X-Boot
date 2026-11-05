@@ -62,3 +62,67 @@ is `b757612c07d7bff00d69ae577c4b1ea89eae46393ecce31173ac70850a84d016`.
 New-file publication/readback and unchanged installed boot, OS files, settings
 and protected peers passed on each existing-Linux return. Private evidence
 remains under corresponding `ufs-kernel-runtime-stage-20261106-v*` directories.
+
+## Latest: v4/v5 loading passed; v6 awaits reconnect
+
+v4/v5 loaded the paired Windows diagnostic and returned a fresh bound kernel
+record (`stages=3`, STATUS_PENDING, native PnP problem zero). The v5 isolated
+live HC/SMMU check then lost USB about 12 seconds after its control ACK and
+returned to Linux. No allocation, HCE start, NOP or media request was issued
+in that isolated operation. This is not a Windows read pass or a demonstrated
+DMA/media failure.
+
+The already prepared v6 trial separates HC identity and SMMU identity reads,
+without scanning or hardware writes. FAT SHA-256 is
+`26c4c5c148030a725a0cc4d51f434c6f7f69f611411a60399d47ffaffa429d0d`;
+RAM image SHA-256 is
+`7e73f133d3f4e1f15893a252ad718a902486cfd2d24218e1bb1323bff9d5236b`.
+It has not been published or booted: OP8 was absent from host USB before SSH
+publication. No bootloader hardware code or installed selector changed.
+Reuse `artifacts/ufs-kernel-runtime-trial-20261106-v6` and its fresh nonce
+after exact target reconnect and the existing publication preflight.
+
+The priority remains comparing the existing successful 8T platform/native
+storage chain before expanding custom driver work. Detailed references and
+the limits of the host-only UniXNU audit are recorded in sibling Windows-OP8
+`docs/UFS-REFERENCE-RECHECK-20261106.md`. The user's conditional Windows install
+authorization does not qualify this pending diagnostic as install-ready.
+
+The user subsequently reconnected Linux after shutting down. v6 publication,
+readback and RAM boot passed. Windows returned bound matching HC/SMMU IDs and
+CPU-only noncached allocation/zero/verify/free (`stages=275`, pending), with no
+device DMA/media operation. Fixed USB reboot followed by installed-console
+Linux selection worked without a key action. Before/after protected state
+was unchanged.
+
+The fresh v7 trial is published/read back and RAM-booted; its FAT is
+`f33f9af1ae90619b916777f44d68647e1ba12bc9eef3088551eb8a295ac42489`.
+It separates the normal-memory gate, stopped HC state, bound UFS contexts
+and extra global SMR scan into four independently reported read-only subsets.
+These subsets are pending on hardware; the producer and installed selector
+remain unchanged. The disconnect statement above is historical.
+
+All v7 validator subsets subsequently passed, including the two owned UFS
+contexts and the 87-entry SMR scan. The original combined live checker still
+reset into installed Linux. This narrows the outstanding failure to combined
+execution; it does not establish a power, mapping, SIMD or media root cause.
+No controller start or device DMA/media operation was sent in these subsets.
+
+v8 is published/read back and RAM-booted with FAT
+`ea65bd030339045a0670e1871d2fbf17312c48aa986127448f6a583acfb075d5`.
+It adds a fixed checksum/nonce-bound last-step record at `0x98b10800/64` inside
+the existing reserved lease page. On reset, try to catch the exact installed
+X-Boot console before Linux and read only `md.b 98b10800 40`; sibling Windows
+`tools/decode-ufs-trace.py` validates it against the v8 trial. Retention and
+hardware trace results remain unverified. Producer/installed selector and
+protected state are unchanged; no partition flash was made.
+
+v8 subsequently returned pending/stages 7 from the instrumented combined
+checker, then the fixed **Windows-owned** NOP/init/capacity/primary-GPT trial
+passed status 0/stages 8191. Geometry and CRC `98b00f4e` match Linux; controller
+stop, matching post-stop platform and DMA release passed. Private evidence is
+in sibling Windows `artifacts/ufs-kernel-live-20261106-v8-read`. This is a new
+kernel I/O milestone; it does not establish a writable disk, installed Windows
+or a root-cause fix for the uninstrumented validator reset. The one-shot lease
+is consumed; phone remains in RAM WinPE with USB usable and controller stopped.
+No reset occurred, so breadcrumb warm-reset retention remains unverified.
