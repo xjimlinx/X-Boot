@@ -243,3 +243,40 @@ open with errno 13; the current usbfs node lacks write access for the desktop
 user. No bulk payload was sent and echo acceptance remains pending. The user
 was asked for a temporary ACL on only the identified current enumeration.
 This is a host access prerequisite, not another OP8 controller/profile change.
+
+## Event notification completion repair
+
+After host access was granted, the first bulk OUT request timed out. Standard
+endpoint-status reads worked and neither bulk endpoint was halted. The next
+phone photo shows class metadata validation (HS pipes IN 0x11 / OUT 0x01),
+successful bus activation, then `BUS_EVENT bytes=0` and metadata error 0x0D.
+No receive request had been submitted by the application.
+
+The sibling Windows project separately audited the actual notification queue:
+UFX internal 0x2ac036 dispatches to RVA 0x57f0; its queue callback at 0x48c0
+retrieves and copies a 12-byte notification, then completes with no Information
+through WdfRequestComplete at 0x4b04. The old assumption about a complete
+reported event length was incorrect for this path. The client now validates
+filled event tags and the payload fields it consumes even when the native
+completion count is zero. Empty/invalid/truncated responses still fail, and
+all real bulk byte-count checks remain. Actual-helper ASan/UBSan regression,
+ARM64 build and WIM/FAT audits passed.
+
+The new FAT is `8dc9776a9e9255b5396c7f0bf349df2b0590465b25cdd93d26b220440a90f69e`,
+and the new RAM container is
+`47baaa9349a4b3deed1eef51ef479e8992dda02a27182ce0e35f88e3785860a1`.
+U-Boot, firmware, drivers, profile and reader are unchanged. The new file was
+atomically published and fully read back through Linux; all original protected
+hashes/settings matched. Another normal reboot reached fastboot in 23.234 s.
+The RAM candidate loaded and verified the new external payload, completed
+normal UFS stop and explicit USB handoff, retaining the console until its
+natural disconnect. Real echo remains pending at this launch checkpoint.
+
+The event-fix trial subsequently enumerated the bound echo device again.
+It has a new usbfs node, so the old temporary ACL is no longer effective.
+The host watcher waits for access rather than misreporting a no-langid error
+or sending to a different device. A narrowly product-matched uaccess rule is
+prepared and syntax-verified in Windows-OP8; the user has been given absolute
+installation paths. The rule is not yet observed on the host. No second bulk
+attempt or echo pass is established for this new image; keep the phone in
+its current directly connected function test while resolving host access.
