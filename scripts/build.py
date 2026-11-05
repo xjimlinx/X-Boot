@@ -12,7 +12,7 @@ from menu_patch import patch_bootmenu, patch_menu_loop, firmware_menu_env
 from keys_patch import patch_pmic_keys, patch_spmi_single_byte, patch_spmi_read_timeout, patch_spmi_v5_owner, patch_spmi_write_timeout
 from phy_patch import patch_snps_resources
 from rpmh_patch import patch_pm8150_usb_supplies, patch_rpmh_clock_stub, patch_rpmh_sync, patch_rpmh_rsc
-from storage_patch import patch_qcom_ufs
+from storage_patch import patch_qcom_ufs, patch_ufs_nop_probe
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / "upstream.lock.json").read_text())["u-boot"]
@@ -60,8 +60,8 @@ def prepare():
     generated.update({"cmd/xboot_settings.c", "cmd/xboot_settings.h"})
     generated.add("cmd/xboot_firmware.h")
     generated.update({"cmd/xboot_storage.c", "cmd/xboot_storage.h",
-                      "cmd/xboot_storage_bounds.h", "drivers/ufs/ufs-qcom.c",
-                      "drivers/ufs/xboot_ufs_stop.h", "drivers/ufs/xboot_ufs_smmu_observe.h"})
+                      "cmd/xboot_storage_bounds.h", "drivers/ufs/ufs-qcom.c", "drivers/ufs/ufs-uclass.c",
+                      "drivers/ufs/xboot_ufs_stop.h", "drivers/ufs/xboot_ufs_restart_probe.h", "drivers/ufs/xboot_ufs_smmu_observe.h"})
     generated.update({"cmd/xboot_state.c", "cmd/xboot_state.h",
                       "cmd/xboot_state_core.h", "cmd/xboot_state_extent.h"})
     status = subprocess.check_output(["git", "-C", str(src), "status", "--porcelain=v1",
@@ -79,6 +79,7 @@ def prepare():
                          ("cmd/xboot_storage.h", "src/xboot_storage.h"),
                          ("cmd/xboot_storage_bounds.h", "src/xboot_storage_bounds.h"),
                          ("drivers/ufs/xboot_ufs_stop.h", "src/xboot_ufs_stop.h"),
+                         ("drivers/ufs/xboot_ufs_restart_probe.h", "src/xboot_ufs_restart_probe.h"),
                          ("drivers/ufs/xboot_ufs_smmu_observe.h", "src/xboot_ufs_smmu_observe.h"),
                          ("cmd/xboot_settings.c", "src/xboot_settings.c"),
                          ("cmd/xboot_settings.h", "src/xboot_settings.h"),
@@ -190,6 +191,9 @@ def prepare():
     dest = "drivers/ufs/ufs-qcom.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_qcom_ufs(original))
+    dest = "drivers/ufs/ufs-uclass.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_ufs_nop_probe(original))
     return src
 
 
@@ -213,7 +217,16 @@ def main():
     parser.add_argument("--ufs-observe", action="store_true", help="RAM diagnostic: report pre-stop UFSHCI state; implies --storage")
     parser.add_argument("--ufs-smmu-observe", action="store_true", help="RAM diagnostic: read inherited UFS SMMU streams; implies --ufs-observe")
     parser.add_argument("--ufs-warm-probe", action="store_true", help="RAM diagnostic: check queue stop before full UFS shutdown; implies --ufs-observe")
+    parser.add_argument("--ufs-generic-restart-probe", action="store_true",
+                        help="RAM diagnostic: standard HCE/link restart before final full stop; implies --ufs-warm-probe")
+    parser.add_argument("--ufs-qcom-restart-probe", action="store_true",
+                        help="RAM diagnostic: upstream QCOM clock/LCC pre-link setup; implies --ufs-generic-restart-probe")
+    parser.add_argument("--ufs-nop-restart-probe", action="store_true",
+                        help="RAM diagnostic: verify restarted link with original-owner NOP DMA; implies --ufs-qcom-restart-probe")
     args = parser.parse_args()
+    args.ufs_qcom_restart_probe |= args.ufs_nop_restart_probe
+    args.ufs_generic_restart_probe |= args.ufs_qcom_restart_probe
+    args.ufs_warm_probe |= args.ufs_generic_restart_probe
     args.ufs_observe |= args.ufs_smmu_observe or args.ufs_warm_probe
     if args.ufs_observe:
         if args.target != "op8" or args.source:
@@ -275,6 +288,12 @@ def main():
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_SMMU_OBSERVE")
     if args.ufs_warm_probe:
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_WARM_PROBE")
+    if args.ufs_generic_restart_probe:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_GENERIC_RESTART_PROBE")
+    if args.ufs_qcom_restart_probe:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_QCOM_RESTART_PROBE")
+    if args.ufs_nop_restart_probe:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_NOP_RESTART_PROBE")
     make("olddefconfig")
     if args.storage and "CONFIG_XBOOT_STORAGE=y" not in (out / ".config").read_text():
         raise ValueError("storage loader dependencies are not enabled")
@@ -288,6 +307,12 @@ def main():
         raise ValueError("UFS SMMU observation dependencies are not enabled")
     if args.ufs_warm_probe and "CONFIG_XBOOT_UFS_WARM_PROBE=y" not in (out / ".config").read_text():
         raise ValueError("UFS warm probe dependencies are not enabled")
+    if args.ufs_generic_restart_probe and "CONFIG_XBOOT_UFS_GENERIC_RESTART_PROBE=y" not in (out / ".config").read_text():
+        raise ValueError("UFS generic restart probe dependencies are not enabled")
+    if args.ufs_qcom_restart_probe and "CONFIG_XBOOT_UFS_QCOM_RESTART_PROBE=y" not in (out / ".config").read_text():
+        raise ValueError("UFS QCOM restart probe dependencies are not enabled")
+    if args.ufs_nop_restart_probe and "CONFIG_XBOOT_UFS_NOP_RESTART_PROBE=y" not in (out / ".config").read_text():
+        raise ValueError("UFS NOP restart probe dependencies are not enabled")
     if (args.firmware_autostart or args.typec_console) and "CONFIG_CMD_SLEEP=y" not in (out / ".config").read_text():
         raise ValueError("firmware autostart requires the explicit console-attach delay")
     make(f"-j{args.jobs}")

@@ -36,18 +36,41 @@ static int xb_ufs_warm_probe(struct ufs_hba *hba)
 }
 #endif
 
-/*
- * UFSHCI legacy queues: disable interrupts/queues, reset HCE, then read back.
- * No descriptor or destination memory may be released until this succeeds.
- * Keep clocks/PHY available for readback; the next OS owns reinitialization.
- */
-static int xb_ufs_stop(struct ufs_hba *hba)
+/* Full HCE stop is the allocation-release boundary. Keep power for readback. */
+static int xb_ufs_cold_stop(struct ufs_hba *hba)
 {
 	unsigned int tries;
+	ufshcd_writel(hba, 0, REG_INTERRUPT_ENABLE);
+	ufshcd_writel(hba, 0, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP);
+	ufshcd_writel(hba, 0, REG_UTP_TASK_REQ_LIST_RUN_STOP);
+	ufshcd_writel(hba, 0, REG_CONTROLLER_ENABLE);
+	for (tries = 0; tries < 1000; tries++) {
+		if (!ufshcd_readl(hba, REG_CONTROLLER_ENABLE) &&
+		    !ufshcd_readl(hba, REG_INTERRUPT_ENABLE) &&
+		    !ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP) &&
+		    !ufshcd_readl(hba, REG_UTP_TASK_REQ_LIST_RUN_STOP) &&
+		    !ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_DOOR_BELL) &&
+		    !ufshcd_readl(hba, REG_UTP_TASK_REQ_DOOR_BELL)) {
+			ufshcd_writel(hba, ufshcd_readl(hba, REG_INTERRUPT_STATUS),
+				      REG_INTERRUPT_STATUS);
+			return 0;
+		}
+		udelay(10);
+	}
+	return -ETIMEDOUT;
+}
+
+#ifdef CONFIG_XBOOT_UFS_GENERIC_RESTART_PROBE
+#include "xboot_ufs_restart_probe.h"
+#endif
+
+/* Never release descriptors or PHY/clock ownership before full stop succeeds. */
+static int xb_ufs_stop(struct ufs_hba *hba)
+{
+	int ret;
 #ifdef CONFIG_XBOOT_UFS_WARM_PROBE
 	int warm_status;
 #endif
-
 #ifdef CONFIG_XBOOT_UFS_SMMU_OBSERVE
 	xb_ufs_smmu_observe();
 #endif
@@ -75,28 +98,24 @@ static int xb_ufs_stop(struct ufs_hba *hba)
 #ifdef CONFIG_XBOOT_UFS_WARM_PROBE
 	warm_status = xb_ufs_warm_probe(hba);
 #endif
-	ufshcd_writel(hba, 0, REG_INTERRUPT_ENABLE);
-	ufshcd_writel(hba, 0, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP);
-	ufshcd_writel(hba, 0, REG_UTP_TASK_REQ_LIST_RUN_STOP);
-	ufshcd_writel(hba, 0, REG_CONTROLLER_ENABLE);
-	for (tries = 0; tries < 1000; tries++) {
-		if (!ufshcd_readl(hba, REG_CONTROLLER_ENABLE) &&
-		    !ufshcd_readl(hba, REG_INTERRUPT_ENABLE) &&
-		    !ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP) &&
-		    !ufshcd_readl(hba, REG_UTP_TASK_REQ_LIST_RUN_STOP) &&
-		    !ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_DOOR_BELL) &&
-		    !ufshcd_readl(hba, REG_UTP_TASK_REQ_DOOR_BELL)) {
-			ufshcd_writel(hba, ufshcd_readl(hba, REG_INTERRUPT_STATUS),
-				      REG_INTERRUPT_STATUS);
+	ret = xb_ufs_cold_stop(hba);
+	if (ret)
+		return ret;
 #ifdef CONFIG_XBOOT_UFS_WARM_PROBE
-			return warm_status;
-#else
-			return 0;
+	if (warm_status)
+		return warm_status;
 #endif
-		}
-		udelay(10);
+#ifdef CONFIG_XBOOT_UFS_GENERIC_RESTART_PROBE
+	{
+		int probe_status = xb_ufs_generic_restart_probe(hba);
+		/* Even a failed link operation is followed by normal full shutdown.
+		 * A failed probe remains a failure: caller retains/poisons ownership. */
+		ret = xb_ufs_cold_stop(hba);
+		printf("UFS generic restart: probe=%d final-stop=%d\n", probe_status, ret);
+		return ret ? ret : probe_status;
 	}
-	return -ETIMEDOUT;
+#endif
+	return 0;
 }
 
 #endif

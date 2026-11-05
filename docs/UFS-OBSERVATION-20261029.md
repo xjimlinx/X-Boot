@@ -93,3 +93,73 @@ The existing 738197504-byte FAT passed its SHA-256 check. Captured private
 console evidence is in the ignored ufs-platform-contract-stage-20261105-v1
 artifact directory. These results validate queue quiescence in this one trial,
 not resource retention across SEC or native Windows storage.
+
+
+## Standard link restart experiment
+
+The next opt-in profile is `--ufs-generic-restart-probe`: it performs normal
+full HCE stop while the old driver still owns clocks/PHY/allocations, then
+tries HCE enable and one standard UIC DME_LINK_STARTUP. It never enables a
+transfer/task queue, programs a descriptor base, rings a doorbell, sends SCSI
+or query commands, or transfers resource ownership. It always attempts full
+stop again, and any probe failure remains latched through the existing close
+policy. The standard sequence was compared with the pinned EDK II
+UfsEnableHostController/UfsExecUicCommands/UfsDeviceDetection code; the
+post-write stabilization delay also follows the pinned U-Boot HCE logic.
+
+The first RAM image (`92e75b9f3a563e052136cd4cd13a7f2a5399450717bdf4748162a308a7da34ac`)
+reported phase 4, status -EIO, HCE=1, HCS=0000000f, IS=00000404,
+UIC-result=0. Thus the command completed and device-present was set, but the
+UIC error bit was also set; the experiment correctly did not declare a clean
+link pass. Final full stop succeeded (0), the failed close poisoned storage,
+and no firmware handoff occurred. Layer-specific error registers were not
+captured by that initial binary; they must not be guessed from IS alone.
+
+An explicit follow-up `--ufs-qcom-restart-probe` uses the working pinned
+Qualcomm pre-link core-clock/40ns timing and TX LCC helpers before the same
+link command. Unlike the existing upstream notification wrapper, it propagates
+the first clock-setup failure instead of overwriting it with the LCC result.
+Both profiles now report the five UIC error-layer registers before shutdown.
+All diagnostic options default off and are prohibited by the normal firmware
+menu builder. Host fault injection covers HCE/ready/command timeouts, UIC
+errors, missing device, a restarted queue, bad UIC status, wrong revision,
+pre-link failure and initial/final stop failures, with an independent MMIO
+write whitelist. Eight storage regressions pass with ASan/UBSan.
+
+During preparation between these trials the completed first check was in the
+USB console. An explicit `xboot fastboot` request led to 05c6:900e rather than
+fastboot. Seven small declared diagnostics were captured with the bound
+read-only Sahara tool, then one previously authorized Sahara reset returned
+the exact OP8 to fastboot automatically. This was a host-requested watchdog
+reboot after a passed check, not an unsolicited crash during the UFS check.
+Do not call this path a reliable direct-to-fastboot reset. Private evidence
+is under `artifacts/ufs-generic-restart-stage-20261105-v1`.
+
+
+The Qualcomm-pre-link follow-up also ran on the matched OP8. Its clock/LCC
+helper returned 0, but link startup still reported IS=00000404, HCS=0000000f,
+UIC-result=0. The captured layer registers were PA=80000010 and DL/N/T/DME=0.
+Pinned Linux `ufshcd_update_uic_error` identifies PA generic bit 0x10 as a
+LINERESET indication; it must not be guessed to be a board power fault or
+called harmless from the register alone. This comparison did not establish
+that adding the clock helper fixes the indication. Full stop again returned 0.
+Image SHA-256: `6d3bd83749a39aa20042078583b901563de86fb73d96c52376c8f686b039b64d`.
+
+A further separate `--ufs-nop-restart-probe` enables actual descriptor DMA
+through the **original owner's** existing buffers/mapping after link startup.
+It permits continuation only for a clean result or the precisely recorded
+PA-only LINERESET state and requires a real matching NOP IN, clear doorbells
+and no fresh interrupt error before reporting success. It reuses upstream
+command construction, cache maintenance, bounded polling and completion/OCS
+parsing, then additionally rejects non-NOP or wrong LUN/tag replies. Only the
+transfer list is programmed/run; task queue and interrupt delivery stay off.
+It does not call SCSI, query flags/descriptors, device-init, filesystem or media
+write routines. The caller always performs full HCE shutdown; uncertainty
+retains buffers through the existing poison path. This is distinct from the
+link-only profiles above and is not a second-owner/SMMU handoff.
+
+Nine ASan/UBSan storage regressions now pass, including actual generated NOP
+wrapper tests for timeouts, wrong response/tag, a stuck doorbell, fresh error,
+busy task queue and missing original buffers. The normal profile still has
+all restart experiments disabled. The 32-job NOP profile build is being
+prepared; hardware NOP response remains pending at this checkpoint.

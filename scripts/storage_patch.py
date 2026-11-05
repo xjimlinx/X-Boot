@@ -17,6 +17,12 @@ def patch_qcom_ufs(source):
 #if IS_ENABLED(CONFIG_XBOOT_STORAGE)
 #include <dm/devres.h>
 #include <malloc.h>
+#ifdef CONFIG_XBOOT_UFS_QCOM_RESTART_PROBE
+static int xb_ufs_restart_pre_link(struct ufs_hba *hba);
+#endif
+#ifdef CONFIG_XBOOT_UFS_NOP_RESTART_PROBE
+int xboot_ufs_verify_nop(struct ufs_hba *hba);
+#endif
 #include "xboot_ufs_stop.h"
 #endif
 ''')
@@ -53,6 +59,19 @@ def patch_qcom_ufs(source):
 ''' + anchor + "#endif\n")
     anchor = "static const struct udevice_id ufs_qcom_ids[] = {\n"
     source = replace_one(source, anchor, '''#if IS_ENABLED(CONFIG_XBOOT_STORAGE)
+#ifdef CONFIG_XBOOT_UFS_QCOM_RESTART_PROBE
+static int xb_ufs_restart_pre_link(struct ufs_hba *hba)
+{
+	int ret = ufs_qcom_set_core_clk_ctrl(hba);
+
+	if (ret)
+		return ret;
+	if (ufs_qcom_get_local_unipro_ver(hba) != UFS_UNIPRO_VER_1_41)
+		return ufshcd_dme_set(hba, UIC_ARG_MIB(PA_LOCAL_TX_LCC_ENABLE), 0);
+	return 0;
+}
+#endif
+
 static int xboot_qcom_ufs_remove(struct udevice *dev)
 {
 	struct ufs_hba *hba = dev_get_uclass_priv(dev);
@@ -90,3 +109,59 @@ static int xboot_qcom_ufs_remove(struct udevice *dev)
 	.flags		= DM_FLAG_OS_PREPARE,
 #endif
 ''')
+
+
+def patch_ufs_nop_probe(source):
+    """Opt-in reuse of the existing NOP transport; never calls SCSI or queries."""
+    if "xboot_ufs_verify_nop" in source:
+        raise ValueError("UFS core input is already patched")
+    anchor = "/**\n * ufshcd_complete_dev_init() - checks device readiness\n */\n"
+    return replace_one(source, anchor, '''
+#ifdef CONFIG_XBOOT_UFS_NOP_RESTART_PROBE
+int xboot_ufs_verify_nop(struct ufs_hba *hba);
+int xboot_ufs_verify_nop(struct ufs_hba *hba)
+{
+	int ret;
+
+	/* The original controller owner still holds all buffers and mappings.
+	 * Only its single transfer descriptor is restarted; the task queue stays
+	 * stopped. No new device owner, allocation, query, or SCSI path is entered. */
+	if (!hba->utrdl || !hba->ucdl ||
+	    ufshcd_readl(hba, REG_CONTROLLER_ENABLE) != 1 ||
+	    (ufshcd_readl(hba, REG_CONTROLLER_STATUS) & 0x3f) != 0x0f ||
+	    ufshcd_readl(hba, REG_INTERRUPT_ENABLE) ||
+	    ufshcd_readl(hba, REG_INTERRUPT_STATUS) ||
+	    ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP) ||
+	    ufshcd_readl(hba, REG_UTP_TASK_REQ_LIST_RUN_STOP) ||
+	    ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_DOOR_BELL) ||
+	    ufshcd_readl(hba, REG_UTP_TASK_REQ_DOOR_BELL))
+		return -EIO;
+	ufshcd_host_memory_configure(hba);
+	ufshcd_writel(hba, lower_32_bits((dma_addr_t)hba->utrdl),
+		      REG_UTP_TRANSFER_REQ_LIST_BASE_L);
+	ufshcd_writel(hba, upper_32_bits((dma_addr_t)hba->utrdl),
+		      REG_UTP_TRANSFER_REQ_LIST_BASE_H);
+	wmb();
+	ufshcd_writel(hba, 1, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP);
+	ret = ufshcd_exec_dev_cmd(hba, DEV_CMD_TYPE_NOP, NOP_OUT_TIMEOUT);
+	/* Upstream accepts several response types. Require NOP IN and the exact
+	 * expected LUN/tag here, after its existing completion/cache checks. */
+	if (!ret && (hba->ucd_rsp_ptr->header.dword_0 !=
+		     UPIU_HEADER_DWORD(UPIU_TRANSACTION_NOP_IN, 0, 0, TASK_TAG) ||
+		     ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_DOOR_BELL) ||
+		     ufshcd_readl(hba, REG_UTP_TASK_REQ_DOOR_BELL) ||
+		     ufshcd_readl(hba, REG_INTERRUPT_STATUS)))
+		ret = -EIO;
+	ufshcd_writel(hba, 0, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP);
+	printf("UFS restart NOP: status=%d response=%08x DB=%08x IS=%08x IE=%08x\\n",
+	       ret, be32_to_cpu(hba->ucd_rsp_ptr->header.dword_0),
+	       ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_DOOR_BELL),
+	       ufshcd_readl(hba, REG_INTERRUPT_STATUS),
+	       ufshcd_readl(hba, REG_INTERRUPT_ENABLE));
+	/* Caller always fully stops HCE before buffers can be released, including
+	 * on timeout or uncertain completion. Never free/retry the request here. */
+	return ret;
+}
+#endif
+
+''' + anchor)

@@ -7,13 +7,48 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from storage_patch import patch_qcom_ufs
+from storage_patch import patch_qcom_ufs, patch_ufs_nop_probe
 from bind_stores import bind, properties
 from test_repack_xboot import fit
 import libfdt
 
 
 class StorageTest(unittest.TestCase):
+    def test_generic_restart_never_starts_dma_and_always_fully_stops(self):
+        registers = (ROOT / "external/u-boot/drivers/ufs/ufshci.h").read_text()
+        registers = registers[registers.index("/* UFSHCI Registers */"):
+                              registers.index("/* Controller capability masks */")]
+        harness = (ROOT / "tests/ufs_restart_probe.c").read_text().replace("/* UFSHCI_REGISTERS */", registers)
+        with tempfile.TemporaryDirectory(prefix="xboot-ufs-restart-") as work:
+            source, binary = Path(work) / "restart.c", Path(work) / "restart"
+            source.write_text(harness)
+            for flags in ([], ["-DCONFIG_XBOOT_UFS_QCOM_RESTART_PROBE"],
+                          ["-DCONFIG_XBOOT_UFS_QCOM_RESTART_PROBE", "-DCONFIG_XBOOT_UFS_NOP_RESTART_PROBE"]):
+                subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                                "-fsanitize=address,undefined", "-no-pie", "-I", str(ROOT / "src"),
+                                *flags, str(source), "-o", str(binary)], check=True)
+                subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
+
+    def test_original_owner_nop_wrapper_never_queries_or_runs_task_queue(self):
+        original = subprocess.check_output(["git", "-C", str(ROOT / "external/u-boot"),
+            "show", "HEAD:drivers/ufs/ufs-uclass.c"], text=True)
+        patched = patch_ufs_nop_probe(original)
+        wrapper = patched.split("#ifdef CONFIG_XBOOT_UFS_NOP_RESTART_PROBE", 1)[1].split("#endif", 1)[0]
+        registers = (ROOT / "external/u-boot/drivers/ufs/ufshci.h").read_text()
+        registers = registers[registers.index("/* UFSHCI Registers */"):
+                              registers.index("/* Controller capability masks */")]
+        harness = (ROOT / "tests/ufs_restart_nop.c").read_text().replace("/* UFSHCI_REGISTERS */", registers).replace("/* ACTUAL_NOP_WRAPPER */", wrapper)
+        with tempfile.TemporaryDirectory(prefix="xboot-ufs-nop-") as work:
+            source, binary = Path(work) / "nop.c", Path(work) / "nop"
+            source.write_text(harness)
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-no-pie",
+                            str(source), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
+        for bad in ("", patched):
+            with self.assertRaises(ValueError):
+                patch_ufs_nop_probe(bad)
+
     def test_warm_probe_preserves_hce_and_falls_back_to_cold_stop(self):
         registers = (ROOT / "external/u-boot/drivers/ufs/ufshci.h").read_text()
         registers = registers[registers.index("/* UFSHCI Registers */"):

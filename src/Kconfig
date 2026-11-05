@@ -57,6 +57,32 @@ config XBOOT_UFS_WARM_PROBE
 	  Stop queues and check their doorbells while HCE is still enabled, then
 	  run the existing full shutdown. Does not hand a live controller to an OS.
 
+config XBOOT_UFS_GENERIC_RESTART_PROBE
+	bool "Probe standard HCE/link restart with owned UFS power"
+	depends on XBOOT_UFS_WARM_PROBE
+	help
+	  Diagnostic only: after full HCE stop, try standard HCE enable and one
+	  UIC LINK_STARTUP with the existing clocks/PHY still owned, then always
+	  fully stop again. No queue start, DMA, SCSI, queries or media writes.
+	  Does not retain resources or expose the controller to another owner.
+
+config XBOOT_UFS_QCOM_RESTART_PROBE
+	bool "Restore upstream Qualcomm clock attributes before link probe"
+	depends on XBOOT_UFS_GENERIC_RESTART_PROBE
+	help
+	  Use the working pinned Qualcomm pre-link clock/LCC helpers before the
+	  standard link restart experiment. Propagate each error independently.
+	  No physical queues, DMA or media commands are enabled by this probe.
+
+config XBOOT_UFS_NOP_RESTART_PROBE
+	bool "Verify link restart with the original owner's NOP transport"
+	depends on XBOOT_UFS_QCOM_RESTART_PROBE
+	help
+	  Opt-in diagnostic DMA through the existing owner's descriptor/mapping.
+	  Permit only the precisely observed PA LINERESET indication and require
+	  a matching NOP IN reply. No SCSI, queries or media writes. All buffers
+	  remain owned until the caller performs full HCE shutdown on every path.
+
 config XBOOT_FIRMWARE
 	bool "Experimental dedicated ARM64 UEFI firmware handoff"
 	depends on CMD_XBOOT
