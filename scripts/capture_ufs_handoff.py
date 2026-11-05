@@ -30,15 +30,19 @@ def contract(c):
     return c[13] != c[20] and not any(c[26:])
 
 
-def decode(data, nonce, nop=False, read=False):
+def decode(data, nonce, nop=False, read=False, kernel=False):
+    if kernel and not (nop and read):
+        raise ValueError('Kernel report requires explicit NOP and read evidence')
     if read and not nop:
         raise ValueError('Read evidence requires the consumer NOP stages')
     expected_size = 1024 if read else 512 if nop else SIZE
     if len(data) != expected_size or len(nonce) != 16 or not any(nonce):
         raise ValueError('Invalid report/expected nonce extent')
     version, size, kind, checksum, status, stages, reserved = struct.unpack_from('<IIIIQII', data)
-    if (version, size, kind, reserved) != (1, expected_size, 0x33534655 if read else 0x32534655 if nop else 0x31534655, 0) or stages & ~(8191 if read else 511 if nop else 15):
+    if (version, size, kind, reserved) != (1, expected_size, 0x314b4655 if kernel else 0x33534655 if read else 0x32534655 if nop else 0x31534655, 0) or stages & ~(8191 if read else 511 if nop else 15):
         raise ValueError('Invalid report header')
+    if kernel and status > 0xffffffff:
+        raise ValueError('Kernel status is a 32-bit NTSTATUS, not an EFI status')
     tagged = bytearray(data); tagged[12:16] = bytes(4)
     digest = 2166136261
     for byte in tagged:
@@ -60,6 +64,7 @@ def decode(data, nonce, nop=False, read=False):
                         errors in ((0, 0, 0, 0, 0), (0x80000010, 0, 0, 0, 0)) and
                         d[13:17] == (0, 0x20, 0, 0) and not any(d[17:24]) and
                         dma != 0 and not dma & 4095 and dma <= (0xffffd000 if read else 0xffffe000) and
+                        (not kernel or not (dma < 0xa1e01000 and 0xa1e00000 < dma+12288)) and
                         d[26:28] == (12288 if read else 8192, 1) and not any(d[28:]))
         verified = verified and nop_evidence
         details = {'nop_verified': verified, 'diagnostic': d,
@@ -93,7 +98,7 @@ def decode(data, nonce, nop=False, read=False):
                         'scope': 'READ CAPACITY and one LUN0/LBA1 block; no writes or disk publication'})
     if status == 0 and not verified:
         raise ValueError('Success status without complete ownership evidence')
-    return {'record_valid': True, 'ownership_verified': verified, 'stages': stages,
+    return {'record_valid': True, 'owner': 'windows-kernel' if kernel else 'uefi', 'ownership_verified': verified, 'stages': stages,
             'status': hex(status), 'claim': claim, 'actual': actual,
             'scope': 'stopped-HCE platform/SMMU observation only; no UFS DMA or media I/O', **details}
 
@@ -105,6 +110,7 @@ def main():
     ap.add_argument('--trial', required=True, type=Path)
     ap.add_argument('--output', required=True, type=Path)
     ap.add_argument('--nop-probe', action='store_true', help='require the separately bound 512-byte consumer-NOP report')
+    ap.add_argument('--kernel-probe',action='store_true',help='read the reserved Windows-kernel report at lease offset 512; requires runtime-lease trial and NOP/read flags')
     ap.add_argument('--read-probe', action='store_true', help='require the separate 1024-byte bounded read report')
     ap.add_argument('--reference', type=Path, help='prior private Linux primary-GPT reference JSON for read comparison')
     args = ap.parse_args(); os.umask(0o077)
@@ -117,7 +123,9 @@ def main():
         raise ValueError('Not a paired UFS ownership trial')
     if args.read_probe and not args.nop_probe:
         raise ValueError('Read report requires NOP stage verification')
-    expected_profile = 'owned-read-v1' if args.read_probe else 'owned-nop-v1' if args.nop_probe else 'handoff-only-v1'
+    if args.kernel_probe and not (args.nop_probe and args.read_probe):
+        raise ValueError('Kernel report requires both NOP and read stage verification')
+    expected_profile = 'windows-runtime-lease-v1' if args.kernel_probe else 'owned-read-v1' if args.read_probe else 'owned-nop-v1' if args.nop_probe else 'handoff-only-v1'
     if manifest.get('ufs_probe', 'handoff-only-v1') != expected_profile:
         raise ValueError('Report extent/profile differs from the bound trial')
     if bool(args.reference) != args.read_probe:
@@ -129,14 +137,15 @@ def main():
             raise ValueError('Reference must remain in private artifacts')
         reference = json.loads(path.read_text())
     size = 1024 if args.read_probe else 512 if args.nop_probe else SIZE
+    address = ADDRESS+512 if args.kernel_probe else ADDRESS
     nonce = bytes.fromhex(binding['probe-nonce'])
     session = json.loads((resume/'session.private.json').read_text())
     table = (resume/'table.bin').read_bytes()
     if hashlib.sha256(table).hexdigest() != session['table_sha256']:
         raise ValueError('Cached debug table changed')
     regions = parse_table(table)
-    if not any(r['type'] == 1 and r['address'] <= ADDRESS and
-               ADDRESS+size <= r['address']+r['length'] for r in regions):
+    if not any(r['type'] == 1 and r['address'] <= address and
+               address+size <= r['address']+r['length'] for r in regions):
         raise ValueError('Owned report is outside the declared RAM debug regions')
     targets = usb_targets(serial=args.serial)
     if len(targets) != 1 or targets[0][0] != session['usb_identity']:
@@ -146,19 +155,19 @@ def main():
         return any(i == identity and p == device for i, p in usb_targets(serial=args.serial))
     transport = Usbfs(device, before_claim=still_bound)
     try:
-        data = Sahara64(transport).memory(ADDRESS, size)
+        data = Sahara64(transport).memory(address, size)
     finally:
         transport.close()
     out.mkdir(mode=0o700, parents=True)
     (out/'report.private.bin').write_bytes(data)
-    result = decode(data, nonce, nop=args.nop_probe, read=args.read_probe)
+    result = decode(data, nonce, nop=args.nop_probe, read=args.read_probe, kernel=args.kernel_probe)
     if reference is not None:
         matches = (result.get('read_verified', False) and reference['block_bytes'] == result['block_size'] and
                    reference['last_lba'] == result['last_lba'] and reference['block_crc32'] == result['gpt_block_crc32'] and
                    reference['header_crc_valid'] is True)
         result['linux_reference_matches'] = matches
         if result.get('read_verified') and not matches:
-            raise ValueError('UEFI data differs from the prior Linux primary-GPT reference')
+            raise ValueError('Consumer data differs from the prior Linux primary-GPT reference')
     (out/'decoded.private.json').write_text(json.dumps(result, indent=2)+'\n')
     print(json.dumps({k: v for k, v in result.items() if k not in ('claim', 'actual', 'diagnostic', 'read_diagnostic')}))
 

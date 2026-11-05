@@ -47,6 +47,17 @@ def owned_fixture(read=False):
 
 
 class UfsReportTest(unittest.TestCase):
+    def test_kernel_owner_is_explicit_and_p0_dma_is_refused(self):
+        data=owned_fixture(read=True);struct.pack_into('<I',data,8,0x314b4655);seal(data)
+        self.assertEqual(report.decode(data,bytes(range(16)),nop=True,read=True,kernel=True)['owner'],'windows-kernel')
+        with self.assertRaises(ValueError):report.decode(data,bytes(range(16)),nop=True,read=True)
+        with self.assertRaises(ValueError):report.decode(owned_fixture(read=True),bytes(range(16)),nop=True,read=True,kernel=True)
+        for dma in (0xa1dfe000,0xa1dff000,0xa1e00000):
+            bad=bytearray(data);struct.pack_into('<I',bad,304+24*4,dma)
+            with self.assertRaises(ValueError):report.decode(seal(bad),bytes(range(16)),nop=True,read=True,kernel=True)
+        bad=bytearray(data);struct.pack_into('<Q',bad,16,0xc0000185);struct.pack_into('<I',bad,24,63)
+        self.assertFalse(report.decode(seal(bad),bytes(range(16)),nop=True,read=True,kernel=True)['read_verified'])
+
     def test_nop_requires_new_kind_all_stages_actual_response_and_stopped_release(self):
         data=owned_fixture()
         self.assertTrue(report.decode(data,bytes(range(16)),nop=True)['nop_verified'])
