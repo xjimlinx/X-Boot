@@ -126,3 +126,20 @@ kernel I/O milestone; it does not establish a writable disk, installed Windows
 or a root-cause fix for the uninstrumented validator reset. The one-shot lease
 is consumed; phone remains in RAM WinPE with USB usable and controller stopped.
 No reset occurred, so breadcrumb warm-reset retention remains unverified.
+
+The fixed USB reboot then returned to Linux; protected state matched. Read-only
+layout/space inspection completed, but USB disappeared during a later FIT
+download with no host reboot/partition command. No OP8 interface is currently
+visible; cause and user observation are pending. The earlier RAM-WinPE state
+is historical. No real backup, fsck repair, shrink, GPT change or install ran.
+
+Sibling Windows has prepared an independent RAM-only, initially read-only
+rescue from the known accepted embedded Linux fallback. Its v4 image is
+`2f1655268361a48e0cd97ce82958e4fd9db9b85e808343474284e56a5280401d`.
+The canonical mapped P0 verifier and standard ARM userspace clone/restore/
+shrink rehearsal on a synthetic regular file passed. Rescue hardware boot,
+key-only USB SSH and its timed return to fastboot remain unverified. Current
+external Linux FIT was not downloaded/verified identical to this fallback.
+See Windows `docs/WINDOWS-STORAGE-20261028.md`; its conditional partition draft
+preserves Android and proposes Linux about 44GiB plus dedicated Windows
+ESP/MSR/64GiB/recovery. Isolation interpretation remains a pending user choice.
