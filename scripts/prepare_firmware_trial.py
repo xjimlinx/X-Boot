@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import struct
+import secrets
 from pathlib import Path
 import libfdt
 
@@ -33,6 +34,9 @@ def main():
     if bool(args.payload_store) != bool(manifest.get('large_payload')):
         raise ValueError('Payload binding and firmware reader profile differ')
     store = verify_store(json.loads(args.payload_store.read_text())) if args.payload_store else None
+    if manifest.get('ufs_power_handoff'):
+        if args.menu or store is None or b'XBOOT_UFS_POWER_HANDOFF_V1' not in uboot:
+            raise ValueError('UFS handoff requires paired RAM-only producer and external payload')
     output = args.output.resolve()
     if not output.is_relative_to(ROOT / "artifacts") or output.exists():
         raise ValueError("Choose a new ignored trial directory")
@@ -58,6 +62,9 @@ def main():
     tree.setprop_str(node, "compatible", "xboot,uefi-arm64-v1")
     if manifest.get("usb_log_probe") or manifest.get("usb_log"):
         tree.setprop_str(node, "usb-handoff", "qcom-sm8250-usb2-v1")
+    if manifest.get('ufs_power_handoff'):
+        tree.setprop_str(node, 'ufs-handoff', 'qcom-sm8250-ufs-power-v1')
+        tree.setprop(node, 'probe-nonce', secrets.token_bytes(16))
     tree.setprop_str(node, "payload-format", "fat32-v1" if store else "crc32-blob-v1")
     for key, data in ((("firmware", firmware),) if store else (("firmware", firmware), ("payload", payload))):
         tree.setprop(node, key, data)

@@ -58,6 +58,9 @@ def prepare():
                  "drivers/soc/qcom/rpmh-rsc.c",
                  "cmd/xboot_theme_generated.h"}
     generated.update({"cmd/xboot_settings.c", "cmd/xboot_settings.h"})
+    for name in ("xboot_ufs_api.h", "xboot_ufs_contract.h", "xboot_ufs_handoff.h"):
+        generated.update({"cmd/" + name, "drivers/ufs/" + name})
+
     generated.add("cmd/xboot_firmware.h")
     generated.update({"cmd/xboot_storage.c", "cmd/xboot_storage.h",
                       "cmd/xboot_storage_bounds.h", "drivers/ufs/ufs-qcom.c", "drivers/ufs/ufs-uclass.c",
@@ -96,6 +99,9 @@ def prepare():
                          ("arch/arm/mach-snapdragon/xboot_ddr.h", "src/xboot_ddr.h"),
                          ("board/qualcomm/xboot.env", "src/xboot.env")):
         shutil.copyfile(ROOT / origin, src / dest)
+    for name in ("xboot_ufs_api.h", "xboot_ufs_contract.h", "xboot_ufs_handoff.h"):
+        for folder in ("cmd", "drivers/ufs"):
+            shutil.copyfile(ROOT / "src" / name, src / folder / name)
     # Optional design-tool theme (present only after "build image" in the editor).
     theme_header = ROOT / "src" / "xboot_theme_generated.h"
     if theme_header.exists():
@@ -223,7 +229,14 @@ def main():
                         help="RAM diagnostic: upstream QCOM clock/LCC pre-link setup; implies --ufs-generic-restart-probe")
     parser.add_argument("--ufs-nop-restart-probe", action="store_true",
                         help="RAM diagnostic: verify restarted link with original-owner NOP DMA; implies --ufs-qcom-restart-probe")
+    parser.add_argument("--ufs-power-handoff", action="store_true",
+                        help="RAM-only explicit stopped-HCE platform transfer; no UFS media exposure")
     args = parser.parse_args()
+    if args.ufs_power_handoff:
+        if args.firmware_menu or args.ufs_warm_probe or args.ufs_generic_restart_probe or args.ufs_qcom_restart_probe or args.ufs_nop_restart_probe:
+            raise ValueError("Power handoff requires a separate RAM-only profile without restart diagnostics")
+        args.firmware = True
+        args.ufs_smmu_observe = True
     args.ufs_qcom_restart_probe |= args.ufs_nop_restart_probe
     args.ufs_generic_restart_probe |= args.ufs_qcom_restart_probe
     args.ufs_warm_probe |= args.ufs_generic_restart_probe
@@ -294,6 +307,8 @@ def main():
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_QCOM_RESTART_PROBE")
     if args.ufs_nop_restart_probe:
         run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_NOP_RESTART_PROBE")
+    if args.ufs_power_handoff:
+        run(src / "scripts/config", "--file", out / ".config", "--enable", "XBOOT_UFS_POWER_HANDOFF")
     make("olddefconfig")
     if args.storage and "CONFIG_XBOOT_STORAGE=y" not in (out / ".config").read_text():
         raise ValueError("storage loader dependencies are not enabled")
@@ -313,6 +328,8 @@ def main():
         raise ValueError("UFS QCOM restart probe dependencies are not enabled")
     if args.ufs_nop_restart_probe and "CONFIG_XBOOT_UFS_NOP_RESTART_PROBE=y" not in (out / ".config").read_text():
         raise ValueError("UFS NOP restart probe dependencies are not enabled")
+    if args.ufs_power_handoff and "CONFIG_XBOOT_UFS_POWER_HANDOFF=y" not in (out / ".config").read_text():
+        raise ValueError("UFS power handoff dependencies are not enabled")
     if (args.firmware_autostart or args.typec_console) and "CONFIG_CMD_SLEEP=y" not in (out / ".config").read_text():
         raise ValueError("firmware autostart requires the explicit console-attach delay")
     make(f"-j{args.jobs}")

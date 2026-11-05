@@ -58,7 +58,18 @@ def verify_binding(blob):
     usb = tree.getprop(node, "usb-handoff", quiet=(libfdt.NOTFOUND,))
     if usb != -libfdt.NOTFOUND and bytes(usb) != b"qcom-sm8250-usb2-v1\0":
         raise ValueError("Unknown USB firmware ownership contract")
+    ufs = tree.getprop(node, "ufs-handoff", quiet=(libfdt.NOTFOUND,))
+    if ufs != -libfdt.NOTFOUND and (bytes(ufs) != b"qcom-sm8250-ufs-power-v1\0" or format_name != 'fat32-v1'):
+        raise ValueError("Unknown or unpaired UFS power ownership contract")
     result = {key: {"size": len(value), "sha256": hashlib.sha256(value).hexdigest()} for key, value in data.items()}
+    if ufs != -libfdt.NOTFOUND:
+        result['ufs-handoff'] = 'qcom-sm8250-ufs-power-v1'
+        nonce = bytes(tree.getprop(node, 'probe-nonce'))
+        if len(nonce) != 16 or not any(nonce):
+            raise ValueError('Missing/nonfresh UFS diagnostic nonce')
+        result['probe-nonce'] = nonce.hex()
+
+
     if usb != -libfdt.NOTFOUND:
         result["usb-handoff"] = "qcom-sm8250-usb2-v1"
     if format_name == 'fat32-v1':

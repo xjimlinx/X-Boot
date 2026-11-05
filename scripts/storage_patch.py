@@ -72,6 +72,10 @@ static int xb_ufs_restart_pre_link(struct ufs_hba *hba)
 }
 #endif
 
+#ifdef CONFIG_XBOOT_UFS_POWER_HANDOFF
+#include "xboot_ufs_handoff.h"
+#endif
+
 static int xboot_qcom_ufs_remove(struct udevice *dev)
 {
 	struct ufs_hba *hba = dev_get_uclass_priv(dev);
@@ -80,6 +84,20 @@ static int xboot_qcom_ufs_remove(struct udevice *dev)
 
 	if (ret)
 		return ret;
+#ifdef CONFIG_XBOOT_UFS_POWER_HANDOFF
+	ret = xb_ufs_power_transfer(hba, priv);
+	if (ret < 0)
+		return ret;
+	if (ret > 0) {
+		/* HCE is confirmed off. Keep platform references, but no old DMA
+		 * allocation or descriptor ownership crosses the boundary. */
+		free(hba->ucdl);
+		free(hba->utrdl);
+		hba->ucdl = NULL;
+		hba->utrdl = NULL;
+		return 0;
+	}
+#endif
 	ufs_qcom_dev_ref_clk_ctrl(hba, false);
 	if (priv->generic_phy && generic_phy_valid(priv->generic_phy)) {
 		ret = generic_phy_power_off(priv->generic_phy);

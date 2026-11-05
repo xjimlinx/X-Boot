@@ -201,3 +201,35 @@ RAM image `4f7f25c0af4921d73566f8be0081b854b9d9a940594acce09c5177d99fbb3646`.
 Firmware/FAT stay ff34600f.../8dc9776a..., both OS fallbacks and original/P0
 reservations remain unchanged. Private console/build/packaging evidence is
 `artifacts/ufs-nop-restart-stage-20261105-v1`. No partition was flashed.
+
+
+## Paired stopped-HCE platform transfer
+
+`--ufs-power-handoff` is a separate RAM-only producer option. It cannot be
+combined with the normal firmware menu or restart/NOP experiments. Only a
+paired firmware/FAT binding, a fresh per-trial nonce, and a successful file
+read/hash arm the transfer. The actual driver fully stops HCE before capturing
+two equal, exact OP8 HC/SMMU snapshots, freeing old descriptors and retaining
+its acquired PHY/clocks/reference clock. The storage core adds DM_REMOVE_NO_PD
+only for that request so device removal cannot implicitly turn the GDSC off.
+Unsuccessful input uses ordinary teardown. Retained ownership cannot be
+cancelled or reopened; subsequent normal OS storage use is refused. Setup
+failures after retention reset instead of silently freeing/reusing resources.
+
+A 128-byte separately versioned contract carries no old DMA address. Its
+consumer checks before/after upstream SEC SMMU detach and in DXE, retaining
+only exact unique UFS streams and the inherited nontranslating banks. The
+paired consumer maps only the 0x3000-byte HC region. It publishes no physical
+storage protocol or Windows ACPI controller. Its report uses an explicitly
+reserved RAM page and a fresh nonce; an intentional standalone diagnostic
+watchdog reset makes the small report exportable without copying screen text.
+`capture_ufs_handoff.py` requires the captured USB enumeration and exact trial
+nonce, reads only that declared RAM extent, and rejects stale/corrupt or
+inconsistent success records. No image upload or storage command is sent.
+
+Ten producer storage regressions, two report-decoder tests and ten packaging
+regressions passed; the 32-job ARM64 producer build passed. The consumer's
+actual SEC parser/conditional detach test, memory-map lifecycle test and
+14-module firmware audit passed. Hardware ownership transfer is pending;
+the earlier original-owner NOP milestone does not establish this handoff.
+See sibling Windows-OP8/docs/UFS-POWER-HANDOFF-20261105.md for consumer scope.

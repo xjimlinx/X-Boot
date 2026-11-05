@@ -84,12 +84,12 @@ static bool xb_fw_working_reserved(void)
 
 static int xb_firmware(const void *fit, bool check_only)
 {
-	const void *image, *payload;
+	const void *image, *payload, *ufs_nonce = NULL;
 	size_t image_len, payload_len, dt_len = fdt_totalsize(gd->fdt_blob) + XB_FDT_PAD;
 	phys_addr_t kernel = SZ_4G, rd = SZ_4G, dt = SZ_4G;
 	bool kr = false, rr = false, dr = false;
 	bool external = false;
-	bool usb_handoff = false;
+	bool usb_handoff = false, ufs_handoff = false;
 	struct xb_storage_blob blob = { 0 };
 	const char *format;
 	char command[128];
@@ -105,6 +105,21 @@ static int xb_firmware(const void *fit, bool check_only)
 		return CMD_RET_FAILURE;
 	}
 	format = xb_string(fit, node, "payload-format");
+	{
+		const char *ufs = xb_string(fit, node, "ufs-handoff");
+		if (ufs && strcmp(ufs, "qcom-sm8250-ufs-power-v1")) return CMD_RET_FAILURE;
+		ufs_handoff = ufs != NULL;
+		if (ufs_handoff) {
+			int size;
+			unsigned int nonzero = 0;
+			ufs_nonce = fdt_getprop(fit, node, "probe-nonce", &size);
+			if (!ufs_nonce || size != 16) return CMD_RET_FAILURE;
+			for (int i = 0; i < 16; i++) nonzero |= ((const unsigned char *)ufs_nonce)[i];
+			if (!nonzero) return CMD_RET_FAILURE;
+		}
+		if (ufs_handoff && (!CONFIG_IS_ENABLED(XBOOT_UFS_POWER_HANDOFF) ||
+		    !format || strcmp(format, "fat32-v1"))) return CMD_RET_FAILURE;
+	}
 	{
 		const char *usb = xb_string(fit, node, "usb-handoff");
 		if (usb && strcmp(usb, "qcom-sm8250-usb2-v1")) return CMD_RET_FAILURE;
@@ -130,11 +145,14 @@ static int xb_firmware(const void *fit, bool check_only)
 			puts("X-Boot firmware: malformed external payload binding\n");
 			return CMD_RET_FAILURE;
 		}
+		if (ufs_handoff && !check_only && xboot_ufs_fw_arm()) return CMD_RET_FAILURE;
 		ret = xb_storage_load_blob(xb_string(fit, store, "partuuid"), xb_string(fit, store, "label"),
 			xb_string(fit, store, "fsuuid"), xb_string(fit, store, "path"),
 			xb_cell(fit, store, "size"), digest, &blob);
 		if (ret) {
+			xboot_ufs_fw_finish();
 			printf("X-Boot firmware: external payload refused (%d); no handoff\n", ret);
+			if (xboot_ufs_fw_active()) goto restore;
 			return CMD_RET_FAILURE;
 		}
 		external = true; payload = blob.data; payload_len = blob.size; rd = blob.addr;
@@ -163,6 +181,14 @@ static int xb_firmware(const void *fit, bool check_only)
 	    fdt_setprop_string((void *)dt, chosen, "xboot,firmware-abi", "uefi-arm64-v1") ||
 	    fdt_setprop_string((void *)dt, chosen, "xboot,payload-format", format) ||
 	    fdt_setprop_u32((void *)dt, chosen, "xboot,payload-crc32", crc32_wd(0, payload, payload_len, SZ_1M))) goto fail;
+	if (ufs_handoff) {
+		u32 claim[XB_UFS_CLAIM_CELLS];
+		fdt32_t cells[XB_UFS_CLAIM_CELLS];
+		if (xboot_ufs_fw_claim(claim)) goto fail;
+		for (int i = 0; i < XB_UFS_CLAIM_CELLS; i++) cells[i] = cpu_to_fdt32(claim[i]);
+		if (fdt_setprop((void *)dt, chosen, "xboot,ufs-power-handoff", cells, sizeof(cells))) goto fail;
+		if (fdt_setprop((void *)dt, chosen, "xboot,ufs-probe-nonce", ufs_nonce, 16)) goto fail;
+	}
 	for (int i = 0; i < ARRAY_SIZE(keys); i++) {
 		const char *value = env_get(keys[i]);
 		if (value && !(saved[i] = strdup(value))) goto fail;
@@ -200,11 +226,11 @@ static int xb_firmware(const void *fit, bool check_only)
 	ret = run_command(command, 0);
 	asm volatile("msr daif, %0" : : "r" (old_daif) : "memory");
 restore:
-	if (usb_handoff && xboot_usb_fw_handoff_active()) {
+	if ((usb_handoff && xboot_usb_fw_handoff_active()) || xboot_ufs_fw_active()) {
 		/* An uncertain/retained DMA context must not be freed or restarted.
 		 * Reset explicitly instead of waiting for a watchdog crash export.
 		 */
-		puts("X-Boot firmware: retaining USB buffers; resetting after failed handoff\n");
+		puts("X-Boot firmware: retaining transferred resources; resetting after failed handoff\n");
 		mdelay(1000);
 		run_command("reset", 0);
 		for (;;) asm volatile("wfe" ::: "memory"); /* Reset failure fallback. */
@@ -212,6 +238,12 @@ restore:
 	xb_usb_resume();
 	for (int i = 0; i < ARRAY_SIZE(keys); i++) env_set(keys[i], saved[i]);
 fail:
+	/* Allocation/FDT failures may occur after the UFS power transfer too. */
+	if (xboot_ufs_fw_active()) {
+		puts("X-Boot firmware: retained UFS platform; reset required\n");
+		run_command("reset", 0);
+		for (;;) asm volatile("wfe" ::: "memory");
+	}
 	for (int i = 0; i < ARRAY_SIZE(keys); i++) free(saved[i]);
 	if (dr) lmb_free(dt, dt_len, LMB_NONE);
 	if (rr) lmb_free(rd, ALIGN(payload_len, SZ_4K), LMB_NONE);

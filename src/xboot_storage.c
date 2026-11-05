@@ -31,7 +31,7 @@ static bool xb_storage_opened, xb_storage_poisoned;
 
 bool xb_storage_safe(void)
 {
-	return !xb_storage_opened && !xb_storage_poisoned;
+	return !xb_storage_opened && !xb_storage_poisoned && !xboot_ufs_fw_active();
 }
 
 /* A failed probe/removal has unknown DMA state: never permit an OS handoff. */
@@ -54,7 +54,10 @@ int xb_storage_close(void)
 			continue;
 		}
 		puts("X-Boot storage: stopping controller\n");
-		ret = device_remove(dev, DM_REMOVE_NORMAL);
+		/* Explicit power transfer must also bypass DM's automatic GDSC-off,
+		 * which happens after the driver's remove callback. */
+		ret = device_remove(dev, DM_REMOVE_NORMAL |
+			(xboot_ufs_fw_wanted() ? DM_REMOVE_NO_PD : 0));
 		printf("X-Boot storage: controller stop result=%d\n", ret);
 		if (!ret && IS_ENABLED(CONFIG_XBOOT_QEMU_TEST))
 			ret = device_chld_unbind(dev, NULL);
@@ -72,7 +75,7 @@ static int xb_storage_open(void)
 	struct udevice *dev, *scsi;
 	int ret;
 
-	if (xb_storage_poisoned || xb_storage_opened)
+	if (xb_storage_poisoned || xb_storage_opened || xboot_ufs_fw_active())
 		return -EIO;
 	xb_storage_opened = true;
 	if (IS_ENABLED(CONFIG_XBOOT_QEMU_TEST)) {
@@ -324,9 +327,12 @@ int xb_storage_load_blob(const char *uuid, const char *label, const char *fsuuid
 	sha256_csum_wd(blob->data, blob->size, digest, CHUNKSZ_SHA256);
 	if (memcmp(digest, sha256, sizeof(digest))) { ret = -EBADMSG; goto close; }
 	puts("X-Boot firmware: external payload SHA-256 verified\n");
+	ret = xboot_ufs_fw_verified();
 close:
 	fs_close();
+	if (ret) xboot_ufs_fw_finish(); /* Failed input cannot request power retention. */
 	close_ret = xb_storage_close();
+	xboot_ufs_fw_finish();
 	if (close_ret) return close_ret; /* Retain buffers if DMA state is unknown. */
 	if (ret) xb_storage_release_blob(blob);
 	return ret;

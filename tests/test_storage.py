@@ -14,6 +14,14 @@ import libfdt
 
 
 class StorageTest(unittest.TestCase):
+    def test_power_handoff_contract_and_irreversible_owner_state(self):
+        with tempfile.TemporaryDirectory(prefix="xboot-ufs-power-") as work:
+            binary = Path(work) / "power"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-no-pie", "-I", str(ROOT / "src"),
+                            str(ROOT / "tests/ufs_power_handoff.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
+
     def test_generic_restart_never_starts_dma_and_always_fully_stops(self):
         registers = (ROOT / "external/u-boot/drivers/ufs/ufshci.h").read_text()
         registers = registers[registers.index("/* UFSHCI Registers */"):

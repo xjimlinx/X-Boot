@@ -4,6 +4,7 @@
 
 #include <linux/types.h>
 #include <linux/errno.h>
+#include "xboot_ufs_api.h"
 
 struct xb_storage_image {
 	void *fit;
