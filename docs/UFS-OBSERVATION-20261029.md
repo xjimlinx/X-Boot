@@ -163,3 +163,41 @@ wrapper tests for timeouts, wrong response/tag, a stuck doorbell, fresh error,
 busy task queue and missing original buffers. The normal profile still has
 all restart experiments disabled. The 32-job NOP profile build is being
 prepared; hardware NOP response remains pending at this checkpoint.
+
+
+## Original-owner restart/NOP hardware milestone
+
+The separately gated NOP profile passed on the matched OP8 in a RAM boot:
+
+```text
+UFS generic restart: upstream QCOM pre-link status=0
+UFS restart: LINERESET recorded; require actual NOP response
+UFS restart NOP: status=0 response=20000000 DB=00000000 IS=00000000 IE=00000000
+UFS generic restart: phase=6 status=0 HCE=00000001 HCS=0000000f IS=00000000 UIC-result=00000000
+UFS generic restart errors: PA=80000010 DL=00000000 N=00000000 T=00000000 DME=00000000
+UFS generic restart: probe=0 final-stop=0
+X-Boot storage: controller stop result=0
+```
+
+The full existing FAT also passed SHA-256 verification and the check returned
+to the USB console. Thus HCE/link restart plus upstream Qualcomm pre-link
+setup and a real NOP IN work **while the original owner retains clocks, PHY,
+buffers and SMMU mappings**. This establishes neither cold power-up by UEFI,
+resource transfer across SEC nor Windows disk access. No disk content was
+read/written by the NOP; existing FAT loading is the separate ordinary reader.
+The captured LINERESET must remain visible; do not turn this precise diagnostic
+continuation into a general runtime error suppression rule.
+
+Reproduction source is `7fff852` with pinned U-Boot `127a42c7257a6ffbbd1575ed1cbaa8f5408a44b3`:
+
+```sh
+python3 scripts/build.py op8 --jobs 32 --firmware --ufs-smmu-observe \
+  --ufs-nop-restart-probe --output build/ufs-platform-contract-20261105-v1
+env -u LD_PRELOAD python3 -m unittest discover -s tests -p test_storage.py
+```
+
+U-Boot SHA-256 `cd9d01ac2789b3ba841d4de18a61d8064486ef3b990d86a4187c1273851c9e2e`;
+RAM image `4f7f25c0af4921d73566f8be0081b854b9d9a940594acce09c5177d99fbb3646`.
+Firmware/FAT stay ff34600f.../8dc9776a..., both OS fallbacks and original/P0
+reservations remain unchanged. Private console/build/packaging evidence is
+`artifacts/ufs-nop-restart-stage-20261105-v1`. No partition was flashed.
