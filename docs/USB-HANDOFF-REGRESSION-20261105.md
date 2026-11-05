@@ -1,0 +1,96 @@
+# OP8 USB handoff regression, 2026-11-05
+
+Status: a failure path is identified; the revised stop sequence is built and
+host-tested, not yet accepted on the phone. Installed boot_a remains
+`ffeacfa15e07648ce0d65df644092833a8dc73a326b4be3d109f9a4e5a60975e`.
+No further partition write is part of this investigation.
+
+## What the captured scene establishes
+
+The later native-start RAM trial entered Qualcomm 900E. Seven small diagnostic
+regions were exported from the explicitly bound OP8 USB serial. Its captured
+handoff FDT contains the expected new FAT CRC `7adacfaf`, and bounded reads of
+the existing framebuffer decode X-Boot's **E1** stage marker. E1 is emitted when
+`xboot_usb_fw_handoff_prepare()` returns an error. The old caller then enters an
+unconditional WFE loop even for a preparation error. This supplies a concrete
+path from failed handoff to watchdog/export; it does not establish the cause
+of every earlier black screen, nor the open CPU-page P0.
+
+The original installed-menu 900E scene was not captured before its enumeration
+ended; that first event remains unattributed. The later "No power driver
+interface" WinPE result is also a separate failure.
+
+The same native-start RAM image was subsequently retried with the host console
+kept open until device disconnect. Before loading firmware it reported PHY
+stage 9, initialization status 0 and an available QSCRATCH snapshot. After the
+payload SHA-256 and UFS stop passed, its final received line was:
+
+```text
+PHYCFG=00102400 GFLADJ=8c80c8a0 ID=33313130 DCTL=80000a00 DSTS=0003ef90
+```
+
+Thus those initialization prerequisites passed on that retry. The final screen
+has not yet been reported; disconnect alone cannot distinguish successful
+handoff from failure. No USB-close race is established by this observation.
+
+## Source difference and candidate
+
+The old bridge clears DCTL.RunStop and polls DSTS.DevCtrlHlt without ending
+active data transfers or acknowledging events. Modern Linux documents both
+requirements in `dwc3_gadget_soft_disconnect()`. The local read-only ACK 6.18
+reference at `b261002c2a5952e7a8807a9233b15d923ef92df1` contains that sequence.
+See the [Linux DWC3 implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/333a396d71ce4083da31ccbf30772bf2da1509b4/drivers/usb/dwc3/gadget.c).
+This is a real missing lifecycle operation and a plausible explanation for E1;
+the captured first error does not contain a numeric return code proving which
+check or timeout failed.
+
+The candidate keeps the pinned U-Boot driver, controller binding and USB2
+ownership contract. Its opt-in helper:
+
+- freezes ACM TX/RX resubmission before quiescing;
+- waits a bounded interval for an existing EP0 transfer to reach SETUP;
+- issues checked EndTransfer commands for active data endpoints, preserving
+  request allocations on errors;
+- temporarily clears USB2 sleep/suspend bits around RunStop, as Linux does;
+- retires pending events while waiting for DevCtrlHlt, retaining buffers and
+  suppressing function callbacks that could resubmit I/O or free ACM state;
+- permits normal teardown only after a proven halt, preserving powered PHY
+  resources for the existing UEFI consumer.
+
+Retiring the final event ring without dispatching callbacks is specific to
+this one-way firmware transfer; the context will be destroyed after halt,
+never resumed. Ordinary USB console and Android/Linux paths retain their
+normal event handling. Invalid event counts, unfinished EP0, failed commands
+and halt timeout all abort without freeing an uncertain DMA context.
+
+Preparation errors before ownership changes return to the menu. Errors after
+quiescing print the error and request the existing standard reset, retaining
+buffers until reset; the WFE loop remains only as a fallback if reset itself
+returns. This reset behavior still needs phone validation.
+
+## Verification and remaining acceptance
+
+Eight USB host regressions pass, including ASan/UBSan runs of the actual stop
+helper, ACM callbacks, QSCRATCH and PHY code. The controller fixture withholds
+halt until events are acknowledged, checks EndTransfer-before-Stop ordering,
+ring wrap, preserved PHY bits, and bounded command/EP0/halt/ring errors. Eleven
+Sahara tests and the explicit-device-selection test pass. The 32-thread OP8
+normal Windows-menu build passes. None is phone or WinPE acceptance.
+
+| Prepared object | SHA-256 |
+| --- | --- |
+| Revised menu U-Boot without appended DT | `be95a21e1efea969495aa43225600c5468e55bd41719e3f73c26f87ba890be6d` |
+| RAM boot candidate, 61956096 bytes | `9d14185b89ce108db3421f676df7f7761c16044f7278a6447922b5a95614c217` |
+| Native-start WinPE FAT | `eb2693ab240b88377d3e988947b15ada5568f3630d06a7ec60fdbf167d45b136` |
+
+The packer verifies byte-identical Android/Linux payloads and unchanged
+store/settings bindings; the existing firmware Image remains `19009ac4...`.
+
+The crash tools now require an explicit expected serial, revalidate the USB
+enumeration before claiming it, and refuse to substitute another connected
+phone. Diagnostics, serials and images remain private ignored artifacts.
+
+Next acceptance is a RAM boot through this same menu/settings path into WinPE,
+then automatic dock startup with the native-start Windows package. Do not
+update boot_a until those results are observed. Keep Android/Linux files,
+settings, reservations and protected peer partitions unchanged.

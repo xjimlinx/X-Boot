@@ -27,15 +27,16 @@ def parse_table(data):
         result.append(dict(type=typ,address=addr,length=size,name=name,file=file))
     return result
 
-def usb_targets(sys_root=Path('/sys/bus/usb/devices'),dev_root=Path('/dev/bus/usb')):
+def usb_targets(sys_root=Path('/sys/bus/usb/devices'),dev_root=Path('/dev/bus/usb'),serial=None):
     result=[]
     for node in sys_root.glob('*'):
         try:
             if ((node/'idVendor').read_text().strip(),(node/'idProduct').read_text().strip())!=('05c6','900e'):continue
             bus=int((node/'busnum').read_text());dev=int((node/'devnum').read_text())
-            serial=(node/'serial').read_bytes() if (node/'serial').exists() else b''
+            raw_serial=(node/'serial').read_bytes() if (node/'serial').exists() else b''
+            if serial is not None and raw_serial.strip()!=serial.encode('ascii'):continue
             identity={'port':node.name,'bus':bus,'device':dev,'vid':'05c6','pid':'900e',
-                      'serial_sha256':hashlib.sha256(serial).hexdigest(),'sys_ctime_ns':node.stat().st_ctime_ns}
+                      'serial_sha256':hashlib.sha256(raw_serial).hexdigest(),'sys_ctime_ns':node.stat().st_ctime_ns}
             result.append((identity,dev_root/f'{bus:03}'/f'{dev:03}'))
         except FileNotFoundError:continue
     return result
@@ -45,11 +46,14 @@ class Bulk(ctypes.Structure):
 
 class Usbfs:
     """Claims only the already enumerated crashdump interface; never USB reset."""
-    def __init__(self,device):
+    def __init__(self,device,before_claim=None):
         if ctypes.sizeof(Bulk)!=24:raise RuntimeError('This adapter requires Linux 64-bit usbfs ABI')
         self.libc=ctypes.CDLL(None,use_errno=True)
         self.fd=os.open(device,os.O_RDWR|os.O_CLOEXEC);self.claimed=False
-        try:self._ioctl(0x8004550f,ctypes.c_uint(0));self.claimed=True
+        try:
+            if before_claim is not None and not before_claim():
+                raise RuntimeError('USB identity changed before interface claim')
+            self._ioctl(0x8004550f,ctypes.c_uint(0));self.claimed=True
         except BaseException:os.close(self.fd);raise
     def _ioctl(self,request,arg):
         n=self.libc.ioctl(self.fd,ctypes.c_ulong(request),ctypes.byref(arg))

@@ -80,6 +80,36 @@ the explicit USB resource handoff. No `fastboot boot` or further flash was used
 for this launch. The final WinPE/OP8 dock window was requested from the user;
 screen acceptance is still pending at this checkpoint.
 
+## Subsequent regression report
+
+The user reports the first installed launch entered Qualcomm crash export,
+then a later manual launch reached WinPE but the dock did not work. Host USB
+history independently confirms the intended OP8 serial enumerated as 900E at
+14:36:38 +08:00 on 2026-11-05. No dump was exported before the user left that
+enumeration, so its cause remains unknown. The later photo reports the XEO0002
+device as started in the preceding PnP listing, followed by `No power driver
+interface` and client exit 2; no ARM or source-enable pass is established.
+Installed WinPE/dock acceptance is therefore failed, despite successful write,
+readback and Linux acceptance. The previous first usable RAM-dock result is
+retained as a separate, narrower historical result.
+
+The USB/DWC3/PHY and UFS Qualcomm driver object instruction sections match the
+earlier working firmware build. The configuration difference is persistent
+state support; storage/state code and its extra lifecycle are not thereby
+cleared as causes. The same FAT/firmware hashes alone cannot prove an identical
+handoff or explain the crash.
+
+The user requests ordinary automatic driver behavior. A revised Windows driver
+starts polling in D0, publishes its interface without one-shot CC eligibility
+vetoes, and owns power independently of a read-only status process. It awaits
+device acceptance before any further boot_a update. Multiple-phone work uses
+an explicit target serial and never substitutes another connected phone.
+
+A later RAM-trial crash capture identifies the E1 USB-preparation failure path
+and the caller's watchdog-producing halt loop. A revised USB quiescence
+candidate now builds and passes host regressions; real-device acceptance is
+pending. See [USB handoff investigation](USB-HANDOFF-REGRESSION-20261105.md).
+
 Further work after deployment is USB device-to-PC communication, followed by
 UFS driver/resource integration and Windows installation planning. Host-mode
 dock usability does not establish USB function-mode or UFS support. Long-load,

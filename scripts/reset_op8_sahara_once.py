@@ -71,6 +71,7 @@ def return_fastboot(serial):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--resume', required=True, type=Path)
+    ap.add_argument('--serial', required=True, help='exact expected OP8 crash USB serial')
     ap.add_argument('--require', action='append', choices=('stage6','vamap','descriptors','return'), default=[])
     ap.add_argument('--return-fastboot', metavar='ADB_SERIAL')
     args = ap.parse_args()
@@ -88,7 +89,11 @@ def main():
     verify_bundle(resume, set(args.require))
     state = json.loads((resume/'session.private.json').read_text())
     table = (resume/'table.bin').read_bytes()
-    targets = usb_targets()
+    if not args.serial or not args.serial.isascii() or any(c.isspace() for c in args.serial):
+        raise ValueError('Require the explicit target USB serial')
+    if args.return_fastboot and args.return_fastboot != args.serial:
+        raise ValueError('Reset and reboot target serials must match')
+    targets = usb_targets(serial=args.serial)
     if len(targets) != 1 or targets[0][0] != state['usb_identity'] or hashlib.sha256(table).hexdigest() != state['table_sha256']:
         raise ValueError('Crash session changed')
     # The exclusive durable attempt file prevents accidental duplicate resets.
@@ -105,7 +110,10 @@ def main():
         os.fsync(fd)
     finally:
         os.close(fd)
-    transport = Usbfs(targets[0][1])
+    def still_bound():
+        return any(identity==state['usb_identity'] and device==targets[0][1]
+                   for identity,device in usb_targets(serial=args.serial))
+    transport = Usbfs(targets[0][1],before_claim=still_bound)
     try:
         transport.write(struct.pack('<II', 7, 8))
         try:

@@ -27,6 +27,10 @@ X-Boot 是一个基于 **U-Boot v2026.01** 的二级引导器：它被原厂 ABL
 正常菜单与 Linux 启动通过。Android/Linux 的独立镜像和记忆设置保留；Windows PE
 使用已验证扩展坞供电的内存环境，尚未安装到 UFS。
 见 [Windows PE 常驻入口与验收](docs/WINDOWS-MENU-20261105.md)。
+随后实机报告一次 900E 崩溃、一次驱动无控制接口，常驻 WinPE／扩展坞验收未通过，
+正在修复原生驱动自动启动；写入和 Linux 通过不代表 Windows 路径已稳定。
+后续现场已定位到 [USB 交接准备失败与停机流程缺口](docs/USB-HANDOFF-REGRESSION-20261105.md)，
+修复候选编译和主机回归通过，尚待实机验收。
 
 2026-10-26：新增从现有 Linux 文件系统读取两个独立 FIT 的候选，分别维护 Android
 与 Linux，保留内嵌救援。OP8 已通过独立文件 Android、Linux 实际开机，GPT 与已安装

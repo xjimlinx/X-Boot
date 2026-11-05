@@ -129,6 +129,11 @@ int main(void) {
     int queued_before=queues;
     acm_rx_complete(&ep,&req); assert(queues==queued_before);
     fake.tx_on=true; acm_tx_complete(&ep,&req); assert(!fake.tx_on);
+    fake.connected=true; firmware_owns_usb=true;
+    unsigned frozen_rx=fake.rx_buf.size;
+    acm_rx_complete(&ep,&req);
+    assert(queues==queued_before && fake.rx_buf.size==frozen_rx);
+    firmware_owns_usb=false;
     /* Live successful receives continue requeueing exactly once. */
     fake.connected=true; req.actual=1; unsigned before=fake.rx_buf.size;
     acm_rx_complete(&ep,&req);

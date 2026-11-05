@@ -15,9 +15,11 @@ static inline void xboot_usb_acm_retry(void) { }
 int xboot_usb_qscratch_state(bool restore);
 int xboot_usb_fw_handoff_prepare(u32 claim[3]);
 int xboot_usb_fw_handoff_verify(void);
+bool xboot_usb_fw_handoff_active(void);
 #else
 static inline int xboot_usb_fw_handoff_prepare(u32 claim[3]) { (void)claim; return -ENOSYS; }
 static inline int xboot_usb_fw_handoff_verify(void) { return -ENOSYS; }
+static inline bool xboot_usb_fw_handoff_active(void) { return false; }
 static inline int xboot_usb_qscratch_state(bool restore)
 {
 	(void)restore;

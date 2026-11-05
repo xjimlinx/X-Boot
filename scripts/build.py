@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from usb_console import patch_usb_acm, patch_dwc3_qscratch, patch_dwc3_firmware_core
+from usb_console import patch_usb_acm, patch_dwc3_qscratch, patch_dwc3_firmware_core, patch_dwc3_firmware_gadget
 from menu_patch import patch_bootmenu, patch_menu_loop, firmware_menu_env
 from keys_patch import patch_pmic_keys, patch_spmi_single_byte, patch_spmi_read_timeout, patch_spmi_v5_owner, patch_spmi_write_timeout
 from phy_patch import patch_snps_resources
@@ -48,7 +48,7 @@ def prepare():
                  "cmd/Makefile", "cmd/Kconfig", "lib/lmb.c", "cmd/bootmenu.c",
                  "arch/arm/mach-snapdragon/board.c", "arch/arm/mach-snapdragon/xboot_runtime.h",
                  "drivers/gpio/qcom_pmic_gpio.c", "drivers/spmi/spmi-msm.c", "arch/arm/mach-snapdragon/xboot_ddr.h",
-                 "drivers/usb/gadget/f_acm.c", "common/menu.c",
+                 "drivers/usb/gadget/f_acm.c", "drivers/usb/dwc3/gadget.c", "drivers/usb/dwc3/xboot_dwc3_halt.h", "common/menu.c",
                  "cmd/xboot_menu.c", "cmd/xboot_menu.h", "cmd/xboot_menu_canvas.c",
                  "cmd/xboot_menu_canvas.h", "cmd/xboot_menu_font.h", "cmd/xboot_keys.c", "cmd/xboot_keys.h",
                  "cmd/xboot_usb_state.h", "drivers/usb/dwc3/dwc3-generic.c", "drivers/usb/dwc3/core.c",
@@ -183,6 +183,10 @@ def prepare():
     dest = "drivers/usb/dwc3/core.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_dwc3_firmware_core(original))
+    dest = "drivers/usb/dwc3/gadget.c"
+    original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
+    (src / dest).write_text(patch_dwc3_firmware_gadget(original))
+    shutil.copyfile(ROOT / "src/xboot_dwc3_halt.h", src / "drivers/usb/dwc3/xboot_dwc3_halt.h")
     dest = "drivers/ufs/ufs-qcom.c"
     original = subprocess.check_output(["git", "-C", str(src), "show", f"HEAD:{dest}"], text=True)
     (src / dest).write_text(patch_qcom_ufs(original))

@@ -177,7 +177,11 @@ static int xb_firmware(const void *fit, bool check_only)
 		puts("X-Boot firmware: preparing explicit USB2 resource ownership transfer\n");
 		xboot_usb_fw_mark(0xA0);
 		ret = xboot_usb_fw_handoff_prepare(claim);
-		if (ret) { xboot_usb_fw_mark(0xE1); goto restore; }
+		if (ret) {
+			xboot_usb_fw_mark(0xE1);
+			printf("X-Boot firmware: USB preparation failed (%d)\n", ret);
+			goto restore;
+		}
 		xboot_usb_fw_mark(0xA3);
 		data[0] = cpu_to_fdt32(1); data[1] = cpu_to_fdt32(7);
 		data[2] = 0; data[3] = cpu_to_fdt32(0x0a600000);
@@ -196,9 +200,14 @@ static int xb_firmware(const void *fit, bool check_only)
 	ret = run_command(command, 0);
 	asm volatile("msr daif, %0" : : "r" (old_daif) : "memory");
 restore:
-	if (usb_handoff) {
-		puts("X-Boot firmware: USB ownership trial returned; retaining buffers/resources, hardware restart required\n");
-		for (;;) asm volatile("wfe" ::: "memory");
+	if (usb_handoff && xboot_usb_fw_handoff_active()) {
+		/* An uncertain/retained DMA context must not be freed or restarted.
+		 * Reset explicitly instead of waiting for a watchdog crash export.
+		 */
+		puts("X-Boot firmware: retaining USB buffers; resetting after failed handoff\n");
+		mdelay(1000);
+		run_command("reset", 0);
+		for (;;) asm volatile("wfe" ::: "memory"); /* Reset failure fallback. */
 	}
 	xb_usb_resume();
 	for (int i = 0; i < ARRAY_SIZE(keys); i++) env_set(keys[i], saved[i]);

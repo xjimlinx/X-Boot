@@ -105,7 +105,7 @@ int xboot_usb_acm_last_stop(void)
     source = replace_once(source,
         "\tbuf_push(&f_acm->rx_buf, req->buf, req->actual);\n\n\t/* Queue RX req again */",
         "\t/* Never requeue shutdown/error givebacks: DWC3 is draining the list. */\n"
-        "\tif (req->status || !f_acm->connected)\n\t\treturn;\n\n"
+        "\tif (req->status || !f_acm->connected || xboot_usb_fw_handoff_active())\n\t\treturn;\n\n"
         "\tbuf_push(&f_acm->rx_buf, req->buf, req->actual);\n\n\t/* Queue RX req again */")
     source = replace_once(source,
         "static void acm_disable(struct usb_function *f)\n{\n\tstruct f_acm *f_acm = func_to_acm(f);",
@@ -236,7 +236,16 @@ int xboot_usb_qscratch_state(bool restore)
 
 def patch_firmware_usb_handoff(source):
     """Opt-in firmware ownership transfer: halt DMA, retain powered USB2 PHY."""
-    source = replace_once(source, '#include "gadget.h"', '#include "gadget.h"\n#include <linux/iopoll.h>\n#include <console.h>\n#if CONFIG_IS_ENABLED(CMD_XBOOT)\nstatic bool xboot_fw_usb_hold;\nextern void xboot_usb_fw_mark(u32 code);\n#endif')
+    source = replace_once(source, '#include "gadget.h"', '#include "gadget.h"\n#include <linux/iopoll.h>\n#include <console.h>\n#if CONFIG_IS_ENABLED(CMD_XBOOT)\nstatic bool xboot_fw_usb_hold;\nstatic struct dwc3 *xboot_fw_usb_dwc;\nextern int xboot_dwc3_gadget_halt(struct dwc3 *dwc);\nextern void xboot_usb_fw_mark(u32 code);\n#endif')
+    source = replace_once(source, '\treturn 0;\n}\n\nstatic int dwc3_generic_remove',
+        '#if CONFIG_IS_ENABLED(CMD_XBOOT)\n'
+        '\tif (plat->base == 0x0a600000 && mode == USB_DR_MODE_PERIPHERAL &&\n'
+        '\t    device_is_compatible(dev->parent, "qcom,dwc3"))\n'
+        '\t\txboot_fw_usb_dwc = dwc3;\n#endif\n'
+        '\treturn 0;\n}\n\nstatic int dwc3_generic_remove')
+    source = replace_once(source, '\tdwc3_remove(dwc3);',
+        '\tdwc3_remove(dwc3);\n#if CONFIG_IS_ENABLED(CMD_XBOOT)\n'
+        '\tif (xboot_fw_usb_dwc == dwc3)\n\t\txboot_fw_usb_dwc = NULL;\n#endif')
     source = replace_once(source, '\tdwc3_shutdown_phy(dev, &priv->phys);',
         '#if CONFIG_IS_ENABLED(CMD_XBOOT)\n\tif (!xboot_fw_usb_hold)\n#endif\n\t\tdwc3_shutdown_phy(dev, &priv->phys);')
     source = replace_once(source, 'int dwc3_glue_remove(struct udevice *dev)\n{\n\tstruct dwc3_glue_data *glue = dev_get_plat(dev);',
@@ -264,11 +273,10 @@ int xboot_usb_fw_handoff_prepare(u32 claim[3])
 {
 #if CONFIG_IS_ENABLED(PHY_QCOM_USB_SNPS_FEMTO_V2)
 	void __iomem *base = (void __iomem *)0x0a600000UL;
-	u32 state;
 	int ret;
 	int xboot_usb_phy_last_stage(void);
 
-	if (!claim || xboot_fw_usb_hold || !xboot_qscratch.saved ||
+	if (!claim || xboot_fw_usb_hold || !xboot_fw_usb_dwc || !xboot_qscratch.saved ||
 	    xboot_usb_phy_last_stage() != 9)
 		return -EINVAL;
 	/* USB console owns this initialized OP8 controller; no unpowered probe. */
@@ -283,13 +291,17 @@ int xboot_usb_fw_handoff_prepare(u32 claim[3])
 	/* Finish buffered console output before stopping this transport. */
 	for (int i = 0; i < 100; i++) { tstc(); udelay(1000); }
 	xboot_usb_fw_mark(0xA1);
-	/* Halt before stdio/gadget teardown can release transfer buffers. */
-	clrbits_le32(base + DWC3_DCTL, DWC3_DCTL_RUN_STOP);
-	ret = readl_poll_timeout(base + DWC3_DSTS, state,
-				state & DWC3_DSTS_DEVCTRLHLT, 100000);
-	if (ret)
-		return ret; /* Caller must halt this diagnostic boot, not resume. */
+	/* Freeze console I/O before ending transfers; keep DMA buffers owned even
+	 * on a partial stop failure. Never resume/free that uncertain context.
+	 */
 	xboot_fw_usb_hold = true;
+	ret = xboot_dwc3_gadget_halt(xboot_fw_usb_dwc);
+	if (ret) {
+		printf("X-Boot USB halt failed: ret=%d DCTL=%08x DSTS=%08x events=%08x\\n",
+		       ret, readl(base + DWC3_DCTL), readl(base + DWC3_DSTS),
+		       readl(base + DWC3_GEVNTCOUNT(0)));
+		return ret;
+	}
 	xboot_usb_fw_mark(0xA2);
 	return 0;
 #else
@@ -299,6 +311,21 @@ int xboot_usb_fw_handoff_prepare(u32 claim[3])
 
 '''
     return replace_once(source, anchor, addition + anchor)
+
+
+def patch_dwc3_firmware_gadget(source):
+    source = replace_once(source, '#include "gadget.h"',
+        '#include "gadget.h"\n#if CONFIG_IS_ENABLED(CMD_XBOOT) && CONFIG_IS_ENABLED(USB_DWC3_GENERIC)\n'
+        'extern bool xboot_usb_fw_handoff_active(void);\n#endif')
+    anchor = '\tcase DWC3_DEPEVT_XFERNOTREADY:\n'
+    source = replace_once(source, anchor, anchor +
+        '#if CONFIG_IS_ENABLED(CMD_XBOOT) && CONFIG_IS_ENABLED(USB_DWC3_GENERIC)\n'
+        '\t\tif (xboot_usb_fw_handoff_active())\n\t\t\treturn; /* Quiescing: no new data transfer. */\n#endif\n')
+    anchor = '\tswitch (event->type) {\n\tcase DWC3_DEVICE_EVENT_DISCONNECT:'
+    source = replace_once(source, anchor,
+        '#if CONFIG_IS_ENABLED(CMD_XBOOT) && CONFIG_IS_ENABLED(USB_DWC3_GENERIC)\n'
+        '\tif (xboot_usb_fw_handoff_active())\n\t\treturn; /* Keep function buffers until proven halt. */\n#endif\n' + anchor)
+    return source + '\n#include "xboot_dwc3_halt.h"\n'
 
 
 def patch_dwc3_firmware_core(source):

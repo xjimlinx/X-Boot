@@ -2,23 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Resolve the target device serial without committing a device identifier.
 
-Order: the ``OP8_SERIAL`` environment variable, else the single device reported
-by ``fastboot devices``. Callers keep their own safety guards on top.
+Require ``OP8_SERIAL`` explicitly. Never select the only/first attached phone:
+another phone may be connected while the intended OP8 is absent.
 """
 import os
-import subprocess
 
 
 def serial():
     value = os.environ.get("OP8_SERIAL")
-    if value:
+    if value and value.isascii() and not any(c.isspace() for c in value):
         return value
-    try:
-        out = subprocess.check_output(["fastboot", "devices"], text=True, timeout=5)
-    except Exception:  # fastboot missing, no device, or timeout
-        out = ""
-    devices = [line.split()[0] for line in out.splitlines() if line.strip()]
-    if len(devices) == 1:
-        return devices[0]
     raise SystemExit(
-        "No unique device: set OP8_SERIAL, or connect exactly one fastboot device")
+        "Set OP8_SERIAL to the intended OP8 USB serial; automatic device selection is disabled")

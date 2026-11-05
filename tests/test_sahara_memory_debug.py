@@ -1,7 +1,7 @@
 from pathlib import Path
-import struct,sys,unittest
+import struct,sys,unittest,tempfile
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))
-from sahara_memory_debug import Sahara64,parse_table,MAX_READ
+from sahara_memory_debug import Sahara64,parse_table,MAX_READ,usb_targets,Usbfs
 
 def entry(name=b'OCIMEM.BIN',address=0x14680000,size=256):
  return struct.pack('<QQQ20s20s',1,address,size,b'diagnostic',name)
@@ -11,6 +11,23 @@ class Transport:
   p=self.reads.pop(0);assert len(p)<=size;return p
  def write(self,data):self.commands.append(data)
 class Tests(unittest.TestCase):
+ def test_explicit_serial_filters_other_phone_and_missing_identity(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp)
+   for port,serial in [('3-1','target-test'),('3-2','other-test'),('3-3',None)]:
+    node=root/port;node.mkdir()
+    for name,value in [('idVendor','05c6'),('idProduct','900e'),('busnum','3'),('devnum',port[-1])]:
+     (node/name).write_text(value+'\n')
+    if serial is not None:(node/'serial').write_text(serial+'\n')
+   self.assertEqual(len(usb_targets(root,root)),3)
+   selected=usb_targets(root,root,serial='target-test')
+   self.assertEqual(len(selected),1);self.assertEqual(selected[0][0]['port'],'3-1')
+   self.assertEqual(usb_targets(root,root,serial='missing-test'),[])
+ def test_identity_change_refuses_before_any_interface_ioctl(self):
+  with tempfile.NamedTemporaryFile() as tmp:
+   # A regular file would fail an ioctl; identity rejection must happen first.
+   with self.assertRaisesRegex(RuntimeError,'identity changed'):
+    Usbfs(tmp.name,before_claim=lambda:False)
  def test_fresh_memory_debug64(self):
   table=entry();hello=struct.pack('<12I',1,48,2,1,1024,2,0,0,0,0,0,0)
   t=Transport(hello,struct.pack('<IIQQ',16,24,0x123400,64),table)
