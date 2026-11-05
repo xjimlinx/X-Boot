@@ -253,3 +253,23 @@ actual NOP response before restricted read-only storage integration. The
 UniXNU 8T source comparison in sibling Windows-OP8 confirms the relevance of
 retaining clocks/PHY/DMA reachability, but its HCE-enabled XNU takeover cannot
 be copied directly into this stopped-controller UEFI/Windows lifecycle.
+
+## Consumer-owned NOP milestone
+
+The unchanged accepted producer U-Boot was paired with the explicit new
+consumer NOP profile. RAM image SHA-256
+`1816f3200516fac863375fa76228b03c4983860b2e4ff6d13007118e2bba2f4f`,
+firmware Image `bf7badcb93482a8278c93e950b0b3a47c0b121f4a87c4a0e3bf99a6c90492b60`.
+The original owner again verified the full existing FAT, fully stopped HCE
+and transferred the exact platform resources. The consumer then allocated
+its own two UC pages, restarted HCE/link and obtained a real matching NOP IN.
+The separately bound 512-byte report passed fresh nonce/checksum, stages 511,
+status 0, OCS 0, exact response header and all stopped/freed postconditions.
+
+Private evidence: `artifacts/ufs-owned-nop-stage-20261105-v1`. The initial RAM
+boot's automatic Android entry never executed the firmware command and is
+not counted as a UFS trial. The subsequent bound console/actual report provide
+the accepted evidence. No installed boot, GPT, partition or phone asset was
+changed; no physical media SCSI/query command ran. The new decoder requires
+`--nop-probe` and the matching prepared manifest profile; it will not mistake
+the prior observation-only report for a transport pass. The CPU P0 remains open.
