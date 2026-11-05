@@ -104,3 +104,26 @@ Next acceptance is a RAM boot through this same menu/settings path into WinPE,
 then automatic dock startup with the native-start Windows package. Do not
 update boot_a until those results are observed. Keep Android/Linux files,
 settings, reservations and protected peer partitions unchanged.
+
+## First revised-handoff phone trial: function-mode WinPE
+
+The user returned OP8 to fastboot and requested direct USB communication. The
+first phone test of the revised stop helper therefore uses the previously
+audited function-mode environment, rather than changing that hive or adding
+the host-power driver. Its RAM image SHA-256 is
+`30e53cd1fc91b4cf263363721ded35c4bc40c5b118f264d29f6fb445b208e460`.
+It uses the same revised menu U-Boot `be95a21e...`, accepted function firmware
+Image `ff34600f8afbe4bb5cce574ea58561bb5e4bd6e2445b59491933a4f6cb9c24f0`,
+and unchanged complete-config FAT
+`9a72c59978b4097d74208343c13941e680e1a9eaa3aaa8926fae3a0409cdaab8`.
+The packer verifies identical Android/Linux payloads and unchanged settings
+bindings. There was one explicitly addressed RAM boot and no partition flash.
+
+The bound USB console verified the full external payload hash and UFS stop;
+the host kept the console open until natural disconnect. The user then
+confirmed the phone reached the USBFN test window. This establishes one
+successful WinPE handoff with the revised code, not closure of all E1 causes.
+A subsequent bounded 120-second observation of that same USB port found no
+echo device and sent no echo payload. The live application's state and the
+new UFX trace page are requested before another candidate is considered.
+Private capture files are in `artifacts/usbfn-handoff-fix-stage-20261105`.
