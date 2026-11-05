@@ -57,3 +57,10 @@ their existing settings binding. Windows is a manual firmware/FAT entry;
 this does not authorize a Windows installation, UFS exposure, GPT changes,
 other partition writes or new Android userdata writes. The tested WinPE FAT
 already resides in the authorized /boot/xboot-store private directory.
+
+Installed checkpoint (2026-11-05): the Windows-menu boot_a was written and
+fully read back as ffeacfa15e07648ce0d65df644092833a8dc73a326b4be3d109f9a4e5a60975e.
+Normal installed-menu Linux boot/SSH passed; both OS files, settings, WinPE FAT
+and seven peer-partition hashes were unchanged. The previous b65eec23... file
+remains the verified rollback, not the currently installed selector. See
+docs/WINDOWS-MENU-20261105.md; Windows PE screen acceptance is recorded there.

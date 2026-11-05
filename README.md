@@ -23,6 +23,11 @@ X-Boot 是一个基于 **U-Boot v2026.01** 的二级引导器：它被原厂 ABL
 界面由纯 C 的 framebuffer canvas 渲染，带原生矢量图标、抗锯齿字体与局部重绘；同一套
 渲染代码在主机上生成预览，也可在网页设计器里实时调整并打包成可烧写镜像。
 
+2026-11-05：新增常驻 **Windows / WinPE** 菜单入口，已写入 boot_a 并完整读回校验，
+正常菜单与 Linux 启动通过。Android/Linux 的独立镜像和记忆设置保留；Windows PE
+使用已验证扩展坞供电的内存环境，尚未安装到 UFS。
+见 [Windows PE 常驻入口与验收](docs/WINDOWS-MENU-20261105.md)。
+
 2026-10-26：新增从现有 Linux 文件系统读取两个独立 FIT 的候选，分别维护 Android
 与 Linux，保留内嵌救援。OP8 已通过独立文件 Android、Linux 实际开机，GPT 与已安装
 boot 未改；原子更新工具、重现步骤和仍待完成的固化验收见

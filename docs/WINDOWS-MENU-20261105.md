@@ -58,6 +58,28 @@ The prepared AVB footer and host installation plan passed. Linux was asked to
 reboot normally to bootloader. Actual boot_a installation, readback and normal
 boot into the Windows menu remain pending at this checkpoint.
 
+## Installation and readback
+
+The installer then wrote only boot_a using the pinned previous installed
+selector as rollback. A normal `fastboot reboot` (without a temporary boot)
+reached the new menu; its Windows entry was read back from the running menu,
+then the original Linux was selected and booted successfully with SSH.
+
+Native readback of the complete installed boot_a matched `ffeacfa1...` above.
+Both independent OS files, the accepted WinPE FAT, settings inode and full
+contents, and all seven peer partitions (boot_b, recovery_a/b, xbl_a,
+xbl_config_a, abl_a and vbmeta_a) matched the pre-install snapshots. No
+rollback, GPT operation, slot change or other partition write was performed.
+The next normal boot was requested to select Windows PE from this installed
+menu; the final WinPE screen is not yet confirmed at this checkpoint.
+
+The subsequent normal installed boot selected the appended Windows entry using
+the existing upstream `b` shortcut. It loaded and SHA-256 checked the accepted
+704643072-byte FAT, stopped UFS successfully, checked the firmware, and reached
+the explicit USB resource handoff. No `fastboot boot` or further flash was used
+for this launch. The final WinPE/OP8 dock window was requested from the user;
+screen acceptance is still pending at this checkpoint.
+
 Further work after deployment is USB device-to-PC communication, followed by
 UFS driver/resource integration and Windows installation planning. Host-mode
 dock usability does not establish USB function-mode or UFS support. Long-load,
