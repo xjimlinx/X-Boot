@@ -38,6 +38,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--manifest', type=Path, required=True)
     ap.add_argument('--apply', action='store_true')
+    ap.add_argument('--rollback-image', type=Path, help='explicit accepted installed selector backup, instead of the original Android backup')
+    ap.add_argument('--rollback-sha256', help='required exact digest for --rollback-image')
     args = ap.parse_args()
     manifest = json.loads(args.manifest.read_text())
     image = Path(manifest['image']).resolve()
@@ -53,16 +55,23 @@ def main():
             image.read_bytes()[:source.stat().st_size] != source.read_bytes()):
         raise ValueError('Persistent container identity mismatch')
     profile = json.loads((ROOT / 'configs/local-op8-dualboot.json').read_text())
-    rollback = (ROOT / profile['android']['boot']['path']).resolve()
-    if sha(rollback) != profile['android']['boot']['sha256']:
+    original_rollback = (ROOT / profile['android']['boot']['path']).resolve()
+    if sha(original_rollback) != profile['android']['boot']['sha256']:
         raise ValueError('Known-good rollback backup changed')
+    if bool(args.rollback_image) != bool(args.rollback_sha256):
+        raise ValueError('Explicit selector rollback requires both path and digest')
+    rollback = args.rollback_image.resolve() if args.rollback_image else original_rollback
+    if (not rollback.is_relative_to(ROOT / 'artifacts') or
+            not re.fullmatch(r'[0-9a-f]{64}', args.rollback_sha256 or profile['android']['boot']['sha256']) or
+            sha(rollback) != (args.rollback_sha256 or profile['android']['boot']['sha256'])):
+        raise ValueError('Accepted selector rollback identity mismatch')
     avb = ROOT.parent / 'AOSP-OP8/external/avb/avbtool.py'
     with tempfile.TemporaryDirectory(prefix='avb-install-check-') as tmp:
         check = Path(tmp) / 'boot.img'
         check.symlink_to(image)
         subprocess.run([sys.executable, str(avb), 'verify_image', '--image', str(check)],
                        capture_output=True, text=True, check=True)
-    vbmeta = rollback.parent / 'vbmeta_a.img'
+    vbmeta = original_rollback.parent / 'vbmeta_a.img'
     info = subprocess.run([sys.executable, str(avb), 'info_image', '--image', str(vbmeta)],
                           capture_output=True, text=True, check=True)
     if not re.search(r'^Flags:\s+3\s*$', info.stdout, re.M):

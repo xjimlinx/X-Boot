@@ -7,10 +7,20 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from menu_patch import patch_bootmenu, patch_menu_loop
+from menu_patch import patch_bootmenu, patch_menu_loop, firmware_menu_env
 
 
 class MenuTest(unittest.TestCase):
+    def test_manual_firmware_entry_preserves_all_existing_menu_commands(self):
+        before = (ROOT / 'src/xboot.env').read_text()
+        after = firmware_menu_env(before)
+        self.assertEqual(after.splitlines()[:-1], before.splitlines())
+        self.assertEqual(after.splitlines()[-1], 'bootmenu_10=Windows / WinPE=xboot firmware; pause')
+        for bad in (after, before.replace('xboot menu\n', 'xboot firmware\n'),
+                    before.replace('bootmenu_4=Console', 'bootmenu_4=Other')):
+            with self.assertRaises(ValueError):
+                firmware_menu_env(bad)
+
     def test_actual_adapter_publishes_only_completed_dirty_regions(self):
         source = (ROOT / "src/xboot_menu.c").read_text()
         source = "\n".join(line for line in source.splitlines()

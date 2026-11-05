@@ -47,3 +47,13 @@ Settings and their native tool stay only in /boot/xboot-store on linux_root;
 the bootloader may update only its explicitly identified preallocated settings
 file data records. No general filesystem/partition writer or other protected
 area is authorized by this feature request.
+
+User direction (2026-11-05): after confirming the phone-powered dock works in
+the RAM WinPE candidate, the user requested "固化吧". This authorizes preparing,
+testing and installing a reviewed Windows PE menu selector in boot_a, with
+readback and rollback to the accepted b65eec23... selector if necessary.
+Preserve both independent Android/Linux files, their embedded fallbacks and
+their existing settings binding. Windows is a manual firmware/FAT entry;
+this does not authorize a Windows installation, UFS exposure, GPT changes,
+other partition writes or new Android userdata writes. The tested WinPE FAT
+already resides in the authorized /boot/xboot-store private directory.

@@ -9,7 +9,7 @@ from pathlib import Path
 import libfdt
 
 from formats import boot_v2
-from firmware_format import verify_binding, verify_store
+from firmware_format import verify_binding, verify_store, snapshot
 from repack_xboot import checked_file, repack, sha
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +22,7 @@ def main():
         parser.add_argument("--" + key + "-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--payload-store", type=Path, help="verified content-named Linux asset binding")
+    parser.add_argument("--menu", action="store_true", help="require a manual Windows menu and preserve bound Android/Linux settings")
     args = parser.parse_args()
     source = checked_file(args.image, args.image_sha256)
     uboot = checked_file(args.uboot, args.uboot_sha256)
@@ -40,6 +41,17 @@ def main():
     payload = b"".join(hashlib.sha256(b"XBOOT-UEFI-PAYLOAD-v1" + i.to_bytes(4, "little")).digest()
                        for i in range(1024**2 // 32))
     baseline = boot_v2(source)["ramdisk"]
+    if args.menu:
+        original = libfdt.Fdt(baseline)
+        for path in ('/xboot-settings', '/xboot-stores'):
+            if original.path_offset(path, quiet=(libfdt.NOTFOUND,)) < 0:
+                raise ValueError('Menu candidate must preserve existing OS store and settings bindings')
+        for value in (b'bootmenu_10=Windows / WinPE=xboot firmware; pause\0',
+                      b'menucmd=setenv bootcmd run menucmd; xboot menu\0'):
+            if value not in uboot:
+                raise ValueError('Replacement lacks the explicit normal Windows menu')
+        if b'menucmd=sleep 3; xboot firmware\0' in uboot:
+            raise ValueError('Autostart trial must not replace the installed menu')
     tree = libfdt.Fdt(baseline)
     tree.resize(len(baseline) + len(firmware) + len(payload) + 4096)
     node = tree.add_subnode(0, "xboot-firmware")
@@ -58,12 +70,17 @@ def main():
         tree.setprop(child, 'sha256', bytes.fromhex(store['sha256']))
     tree.pack()
     selector = bytes(tree.as_bytearray())
+    if args.menu:
+        for path in ('/xboot-settings', '/xboot-stores'):
+            if snapshot(original, original.path_offset(path)) != snapshot(tree, tree.path_offset(path)):
+                raise ValueError('Windows menu changed the existing OS/settings binding')
     binding = verify_binding(selector)
     files, audit = repack(source, uboot, selector, firmware_trial=True)
     output.mkdir(parents=True)
     for name in ("xboot-test.img", "control.dtb", "os-bundle.itb"):
         (output / name).write_bytes(files[name])
-    audit.update({"firmware_binding": binding, "working_reservation": {"base": "0x9f800000", "size": "0x800000"},
+    audit.update({"firmware_binding": binding, "manual_windows_menu": args.menu,
+                  "working_reservation": {"base": "0x9f800000", "size": "0x800000"},
                   "scope": "RAM-only X-Boot firmware consumer test; not WinPE or partition installation",
                   "rollback_source": str(args.image.resolve()), "rollback_sha256": args.image_sha256})
     (output / "manifest.private.json").write_text(json.dumps(audit, indent=2) + "\n")

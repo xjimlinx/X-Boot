@@ -7,6 +7,21 @@ patch_bootmenu() to pristine HEAD:cmd/bootmenu.c. No generated source edits.
 """
 
 
+def firmware_menu_env(source):
+    """Append a manual WinPE entry without renumbering rescue/settings/OSes."""
+    lines = source.splitlines()
+    if any(line.startswith('bootmenu_10=') for line in lines):
+        raise ValueError('Windows menu slot already occupied')
+    expected = ('bootmenu_0=X-Boot - Android / XeinOS=xboot boot android; pause',
+                'bootmenu_1=X-Boot - Linux / Arch Linux ARM=xboot boot linux; pause',
+                'bootmenu_4=Console=xboot menu-console',
+                'bootmenu_9=Settings=xboot settings',
+                'menucmd=setenv bootcmd run menucmd; xboot menu')
+    if any(lines.count(line) != 1 for line in expected):
+        raise ValueError('Normal menu/OS/rescue/settings contract changed')
+    return source.rstrip('\n') + '\nbootmenu_10=Windows / WinPE=xboot firmware; pause\n'
+
+
 def patch_bootmenu(source):
     def replace(before, after):
         nonlocal source

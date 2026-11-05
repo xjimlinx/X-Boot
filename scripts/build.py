@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 from usb_console import patch_usb_acm, patch_dwc3_qscratch, patch_dwc3_firmware_core
-from menu_patch import patch_bootmenu, patch_menu_loop
+from menu_patch import patch_bootmenu, patch_menu_loop, firmware_menu_env
 from keys_patch import patch_pmic_keys, patch_spmi_single_byte, patch_spmi_read_timeout, patch_spmi_v5_owner, patch_spmi_write_timeout
 from phy_patch import patch_snps_resources
 from rpmh_patch import patch_pm8150_usb_supplies, patch_rpmh_clock_stub, patch_rpmh_sync, patch_rpmh_rsc
@@ -203,6 +203,7 @@ def main():
     parser.add_argument("--state", action="store_true",
                         help="opt in to explicitly bound private persistent settings; implies --storage")
     parser.add_argument("--firmware", action="store_true", help="experimental dedicated firmware command")
+    parser.add_argument("--firmware-menu", action="store_true", help="manual WinPE menu entry; preserves settings and implies --firmware --state")
     parser.add_argument("--firmware-autostart", action="store_true", help="RAM-trial firmware autostart; implies --firmware")
     parser.add_argument("--typec-console", action="store_true", help="RAM-trial console with time to attach; implies --firmware")
     parser.add_argument("--ufs-observe", action="store_true", help="RAM diagnostic: report pre-stop UFSHCI state; implies --storage")
@@ -216,8 +217,12 @@ def main():
         args.storage = True
     if args.firmware_autostart and args.typec_console:
         raise ValueError("firmware autostart and Type-C console are mutually exclusive")
-    args.firmware |= args.firmware_autostart or args.typec_console
-    if args.firmware and (args.state or args.source):
+    if args.firmware_menu:
+        if args.firmware_autostart or args.typec_console or args.source or args.ufs_observe:
+            raise ValueError('Firmware menu requires the normal integration menu without diagnostic autostart')
+        args.state = True
+    args.firmware |= args.firmware_autostart or args.typec_console or args.firmware_menu
+    if args.firmware and (args.source or (args.state and not args.firmware_menu)):
         raise ValueError("Firmware trials require integration source and no persistent settings")
     if args.state:
         args.storage = True
@@ -233,6 +238,9 @@ def main():
             raise ValueError("standalone X-Boot target configuration missing")
     else:
         src = prepare()
+    if args.firmware_menu:
+        path = src / 'board/qualcomm/xboot.env'
+        path.write_text(firmware_menu_env(path.read_text()))
     if args.firmware_autostart or args.typec_console:
         path = src / "board/qualcomm/xboot.env"
         lines = path.read_text().splitlines()

@@ -62,4 +62,5 @@ config XBOOT_FIRMWARE
 	depends on CMD_XBOOT
 	help
 	  Explicit firmware identity, hashes and early working reservations.
-	  Does not add an OS role or persist a selection. RAM trials only.
+	  Does not add an OS role or persist a selection. An explicitly enabled
+	  Windows PE menu may coexist with Android/Linux persistent settings.
