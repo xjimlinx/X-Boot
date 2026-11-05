@@ -53,6 +53,12 @@ static int xb_ufs_stop(struct ufs_hba *hba)
 #endif
 #ifdef CONFIG_XBOOT_UFS_OBSERVE
 	/* Standard read-only status registers while clocks are still acquired. */
+	/* Qualcomm definitions from the pinned ufs-qcom.h. All offsets remain
+	 * within the HC's DT range; do not dereference a guessed PHY offset. */
+	printf("UFS QCOM pre-stop: HWVER=%08x SYS1CLK=%08x TXCLK=%08x CFG0=%08x CFG1=%08x CFG2=%08x\n",
+	       ufshcd_readl(hba, 0xe4), ufshcd_readl(hba, 0xc0),
+	       ufshcd_readl(hba, 0xc4), ufshcd_readl(hba, 0xd8),
+	       ufshcd_readl(hba, 0xdc), ufshcd_readl(hba, 0xe0));
 	printf("UFS pre-stop: CAP=%08x VER=%08x HCS=%08x HCE=%08x\n",
 	       ufshcd_readl(hba, REG_CONTROLLER_CAPABILITIES),
 	       ufshcd_readl(hba, REG_UFS_VERSION),

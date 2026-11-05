@@ -53,3 +53,43 @@ RAM image SHA-256 is
 it retains byte-identical OS fallbacks and has not been run on the phone.
 Read-only SMMU observation and queue register writes are distinct operations;
 this diagnostic writes controller registers but does not issue media commands.
+
+## Follow-up platform contract, 2026-11-05
+
+The user started UFS work after real WinPE USB echo passed. An audit of the
+actual inbox storufs found that its Qualcomm-8996 feature branch writes
+HC+0x3744 after link startup; OP8's pinned v4 PHY layout assigns that address
+to RX lane 0 SJ_PER1, while its PCS LINECFG_DISABLE is at HC+0x3d48. This is
+an offline layout mismatch, not an observed native-driver failure. The sibling
+Windows project has a hash-bound instruction/source audit; do not deploy the
+native QCOM flag by copying an ID or patch a single proprietary instruction.
+
+The HC observer now reads HW_VERSION and five clock/configuration registers
+before any stop write, all within the accepted HC range. Existing host storage
+regressions assert the reads happen while HCE is enabled and do not change
+normal stop writes. Seven tests passed with LD_PRELOAD unset; the 32-job ARM64
+build passed. The RAM profile combines this with the existing bounded queue
+probe and full shutdown. Its intended command is `xboot firmware-check`,
+returning to the console without a UEFI/Windows start or new media access.
+
+RAM image SHA-256:
+`be7e4910fec06db5d761c3d3d4be0d9291e6af1da13a5b6c670548bd5b1a9277`.
+U-Boot without DT:
+`8e124ca60c954e669a615bf98baa4730dd4c8f23afeae8b6994b8937d03651e7`.
+It reuses already published FAT `8dc9776a...` and unchanged firmware
+`ff34600f...`. All OS payloads/reservations are preserved. The matched OP8 temporarily booted
+this image and `xboot firmware-check` returned successfully to the USB console.
+No UEFI/Windows start, partition flash or protected write occurred. See the sibling
+[platform contract](../../Windows-OP8/docs/UFS-PLATFORM-CONTRACT-20261105.md).
+
+
+The real-device follow-up reported Qualcomm HW_VERSION `40020000` (4.2.0),
+SYS1CLK `0000012c`, TXCLK `00000000`, CFG0 `00000001`, CFG1 `1c00052c`,
+CFG2 `3f0113ff`. Both exact UFS stream matches remained the previously observed
+identity contexts (SID 0x0e0 -> bank 3, 0x4e0 -> bank 2; CBAR 0001f000,
+SCTLR 000000e0). The bounded queue probe reported HCE=1, HCS=0000010f
+with queues/doorbells stopped, and normal full controller stop returned 0.
+The existing 738197504-byte FAT passed its SHA-256 check. Captured private
+console evidence is in the ignored ufs-platform-contract-stage-20261105-v1
+artifact directory. These results validate queue quiescence in this one trial,
+not resource retention across SEC or native Windows storage.

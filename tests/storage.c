@@ -9,9 +9,14 @@
 
 /* UFSHCI_REGISTERS */
 struct ufs_hba { unsigned int regs[64]; };
-static unsigned int delays, stuck, writes;
+static unsigned int delays, stuck, writes, vendor_reads;
 static unsigned int ufshcd_readl(struct ufs_hba *hba, unsigned int reg)
 {
+	assert(reg % 4 == 0 && reg / 4 < 64);
+	if (reg >= 0xc0) {
+		assert(writes == 0 && hba->regs[REG_CONTROLLER_ENABLE / 4] == 1);
+		vendor_reads++;
+	}
 	return hba->regs[reg / 4];
 }
 static void ufshcd_writel(struct ufs_hba *hba, unsigned int value, unsigned int reg)
@@ -41,11 +46,16 @@ static void stop_case(unsigned int fault)
 	for (i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
 		hba.regs[regs[i] / 4] = 1;
 	stuck = fault;
-	delays = writes = 0;
+	delays = writes = vendor_reads = 0;
 	ret = xb_ufs_stop(&hba);
 	assert(ret == (fault == UINT_MAX ? 0 : -ETIMEDOUT));
 	assert(delays == (fault == UINT_MAX ? 0 : 1000));
 	assert(writes == (fault == UINT_MAX ? 5 : 4));
+#ifdef CONFIG_XBOOT_UFS_OBSERVE
+	assert(vendor_reads == 6);
+#else
+	assert(vendor_reads == 0);
+#endif
 }
 
 int main(void)
