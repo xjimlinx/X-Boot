@@ -191,3 +191,31 @@ sibling [authoritative pause checkpoint](../../Windows-OP8/docs/RESUME-20261105.
 Do not resume device work until the user returns. Private evidence is retained
 in `artifacts/ufs-single-view-stage-20261105`; installed boot_a remains
 `ffeacfa1...`, and P0 remains open.
+
+## Resumed: client metadata repair candidate prepared offline
+
+The user resumed and asked to be called when the phone connection is needed.
+The sibling Windows project fixed GET_CLASS_INFO completion handling and
+passed its actual-client ASan/UBSan regression, ARM64 build, imports/profile
+checks and full FAT readback. The latest photo's zero-error line motivated
+this fix; the pinned native UFX handler fills the metadata but completes
+without an Information byte count. The new client validates the metadata and
+records BOOL/count separately, while retaining real transfer-length checks.
+
+The new FAT is `8774dae70e378e8262cea8735c1ef934ff92d8678676b0dc41bdd431cde85b28`.
+Its new RAM container is
+`f69e47078a0c95b1c0637a3e69fcde73b9244679de49d3db4f91350fec50fcbb`
+(61952000 bytes), in `artifacts/usbfn-metadata-fix-trial-20261105-v1`.
+Packaging uses the unchanged observer U-Boot `bd64b7fc...` and unchanged
+firmware `ff34600f...` from the preceding successful WinPE launch. Original
+Android/Linux payloads remain byte-identical. Only the user-mode echo client
+changed relative to the last combined-view FAT audit; kernel drivers,
+hive/profile/startup and reader are unchanged.
+
+This is offline preparation, with no phone contact or new store publication.
+Fresh target/protected-state inspection and atomic publication of the new FAT
+must precede a RAM trial. Installed boot_a stays `ffeacfa1...`; no flash is
+planned for this repair. Require real enumeration and matching bidirectional
+echo before calling communication usable. UFS remains fully stopped and not
+exposed to Windows; P0 remains open. See the sibling
+[repair and candidate record](../../Windows-OP8/docs/USB-METADATA-COMPLETION-20261105.md).
