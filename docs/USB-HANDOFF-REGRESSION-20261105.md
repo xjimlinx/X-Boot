@@ -219,3 +219,27 @@ planned for this repair. Require real enumeration and matching bidirectional
 echo before calling communication usable. UFS remains fully stopped and not
 exposed to Windows; P0 remains open. See the sibling
 [repair and candidate record](../../Windows-OP8/docs/USB-METADATA-COMPLETION-20261105.md).
+
+The user subsequently connected OP8 in recovery. The exact-target path entered
+fastboot, booted existing Linux, atomically published the new FAT and verified
+its full readback. Original boot/OS files, settings and seven protected peer
+partitions matched. The user requested prioritizing Linux's slow shutdown;
+its journal isolated a 90-second iio-sensor-proxy stop timeout. A user-requested,
+per-service Linux rootfs drop-in bounded that wait to five seconds, preserving
+normal startup/SIGTERM and all global limits. Service stop/restart and a normal
+reboot passed; reboot-to-fastboot decreased from 96.4 to 23.114 seconds in the
+observed pair. Sensor backend repair remains pending. MainlineLinux-OP8 commit
+`1248a00` records that mitigation separately.
+
+The prepared metadata-fix container was then RAM-booted once. Its bound console
+verified the new external FAT and firmware hashes, full UFS stop and explicit
+USB handoff; the console was held until natural disconnect. No flash occurred.
+The host is awaiting the function interface and phone application result;
+this launch record does not yet establish WinPE/USB echo acceptance.
+
+The same port then enumerated the intended `OP8 USB echo diagnostic` function
+at 480 Mbps, configuration 1. The first echo attempt stopped at host libusb
+open with errno 13; the current usbfs node lacks write access for the desktop
+user. No bulk payload was sent and echo acceptance remains pending. The user
+was asked for a temporary ACL on only the identified current enumeration.
+This is a host access prerequisite, not another OP8 controller/profile change.
