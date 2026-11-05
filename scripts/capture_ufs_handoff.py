@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import zlib
 from sahara_memory_debug import Sahara64, Usbfs, parse_table, usb_targets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,12 +30,14 @@ def contract(c):
     return c[13] != c[20] and not any(c[26:])
 
 
-def decode(data, nonce, nop=False):
-    expected_size = 512 if nop else SIZE
+def decode(data, nonce, nop=False, read=False):
+    if read and not nop:
+        raise ValueError('Read evidence requires the consumer NOP stages')
+    expected_size = 1024 if read else 512 if nop else SIZE
     if len(data) != expected_size or len(nonce) != 16 or not any(nonce):
         raise ValueError('Invalid report/expected nonce extent')
     version, size, kind, checksum, status, stages, reserved = struct.unpack_from('<IIIIQII', data)
-    if (version, size, kind, reserved) != (1, expected_size, 0x32534655 if nop else 0x31534655, 0) or stages & ~(511 if nop else 15):
+    if (version, size, kind, reserved) != (1, expected_size, 0x33534655 if read else 0x32534655 if nop else 0x31534655, 0) or stages & ~(8191 if read else 511 if nop else 15):
         raise ValueError('Invalid report header')
     tagged = bytearray(data); tagged[12:16] = bytes(4)
     digest = 2166136261
@@ -46,7 +49,7 @@ def decode(data, nonce, nop=False):
         raise ValueError('Stale or wrong-trial report nonce')
     claim = struct.unpack_from('<32I', data, 48)
     actual = struct.unpack_from('<32I', data, 176)
-    verified = status == 0 and stages == (511 if nop else 15) and claim == actual and contract(claim)
+    verified = status == 0 and stages == (8191 if read else 511 if nop else 15) and claim == actual and contract(claim)
     details = {}
     if nop:
         d = struct.unpack_from('<52I', data, 304)
@@ -56,12 +59,38 @@ def decode(data, nonce, nop=False):
                         d[6] == 0 and (d[7] & 0xff) == 0 and
                         errors in ((0, 0, 0, 0, 0), (0x80000010, 0, 0, 0, 0)) and
                         d[13:17] == (0, 0x20, 0, 0) and not any(d[17:24]) and
-                        dma != 0 and not dma & 4095 and dma <= 0xffffe000 and
-                        d[26:28] == (8192, 1) and not any(d[28:]))
+                        dma != 0 and not dma & 4095 and dma <= (0xffffd000 if read else 0xffffe000) and
+                        d[26:28] == (12288 if read else 8192, 1) and not any(d[28:]))
         verified = verified and nop_evidence
         details = {'nop_verified': verified, 'diagnostic': d,
                    'dma_address': hex(dma), 'dma_bytes': d[26],
                    'scope': 'consumer-owned NOP only; no SCSI/query or media access'}
+    if read:
+        r = struct.unpack_from('<128I', data, 512)
+        header = bytearray(data[640:768]); crc_header = bytearray(header[:92]); crc_header[16:20] = bytes(4)
+        last = r[8] | r[9] << 32
+        capacity = data[768:800]
+        cap_last = int.from_bytes(capacity[:4 if r[6] == 10 else 8], 'big')
+        cap_block = int.from_bytes(capacity[4:8] if r[6] == 10 else capacity[8:12], 'big')
+        tag = r[5] + (1 if r[6] == 16 else 0) + 1
+        segment = (r[18] >> 24) | ((r[18] >> 16 & 255) << 8)
+        sense_valid = (r[3] <= 18 and segment <= 20 and segment != 1 and
+                       (not r[3] or segment >= r[3]+2) and not any(data[592+r[3]:640]))
+        read_evidence = (r[:3] == (2, 1, 0) and sense_valid and r[4] == 4096 and r[5] in (1, 2) and r[6] in (10, 16) and
+                         r[7] == 4096 and 34 <= last < 0xffffffffffffffff and cap_last == last and cap_block == 4096 and
+                         r[11] == 1 and r[12] == r[13] == zlib.crc32(crc_header) and
+                         r[14:18] == (0x28, 0, 0x21 | tag << 24, 0) and r[18] & 255 == 0 and r[19] == 0 and
+                         header[:8] == b'EFI PART' and struct.unpack_from('<III', header, 8) == (0x10000, 92, r[12]) and
+                         struct.unpack_from('<IQQ', header, 20) == (0, 1, last) and
+                         r[72] == 1 and 2 <= r[73] <= 301 and r[74:77] == (1, 0, 0) and
+                         r[77:79] == (0x81000036, 0x100) and r[79] & ~0xff00 == 0 and
+                         r[80:86] == (0x105, 0, 0, 0, 0, 1) and not any(r[86:]))
+        nop_verified = (stages & 511) == 511 and claim == actual and contract(claim) and nop_evidence
+        verified = verified and read_evidence
+        details.update({'ownership_verified': nop_verified, 'nop_verified': nop_verified, 'read_verified': verified,
+                        'read_diagnostic': r, 'last_lba': last, 'block_size': r[7],
+                        'gpt_block_crc32': f'{r[10]:08x}',
+                        'scope': 'READ CAPACITY and one LUN0/LBA1 block; no writes or disk publication'})
     if status == 0 and not verified:
         raise ValueError('Success status without complete ownership evidence')
     return {'record_valid': True, 'ownership_verified': verified, 'stages': stages,
@@ -76,6 +105,8 @@ def main():
     ap.add_argument('--trial', required=True, type=Path)
     ap.add_argument('--output', required=True, type=Path)
     ap.add_argument('--nop-probe', action='store_true', help='require the separately bound 512-byte consumer-NOP report')
+    ap.add_argument('--read-probe', action='store_true', help='require the separate 1024-byte bounded read report')
+    ap.add_argument('--reference', type=Path, help='prior private Linux primary-GPT reference JSON for read comparison')
     args = ap.parse_args(); os.umask(0o077)
     resume, trial, out = (p.resolve() for p in (args.resume, args.trial, args.output))
     if any(not p.is_relative_to(ROOT/'artifacts') for p in (resume, trial, out)) or out.exists():
@@ -84,9 +115,20 @@ def main():
     binding = manifest['firmware_binding']
     if binding.get('ufs-handoff') != 'qcom-sm8250-ufs-power-v1':
         raise ValueError('Not a paired UFS ownership trial')
-    if args.nop_probe != (manifest.get('ufs_probe') == 'owned-nop-v1'):
+    if args.read_probe and not args.nop_probe:
+        raise ValueError('Read report requires NOP stage verification')
+    expected_profile = 'owned-read-v1' if args.read_probe else 'owned-nop-v1' if args.nop_probe else 'handoff-only-v1'
+    if manifest.get('ufs_probe', 'handoff-only-v1') != expected_profile:
         raise ValueError('Report extent/profile differs from the bound trial')
-    size = 512 if args.nop_probe else SIZE
+    if bool(args.reference) != args.read_probe:
+        raise ValueError('Read report requires its prior Linux metadata reference')
+    reference = None
+    if args.reference:
+        path = args.reference.resolve()
+        if not path.is_relative_to(ROOT/'artifacts'):
+            raise ValueError('Reference must remain in private artifacts')
+        reference = json.loads(path.read_text())
+    size = 1024 if args.read_probe else 512 if args.nop_probe else SIZE
     nonce = bytes.fromhex(binding['probe-nonce'])
     session = json.loads((resume/'session.private.json').read_text())
     table = (resume/'table.bin').read_bytes()
@@ -109,9 +151,16 @@ def main():
         transport.close()
     out.mkdir(mode=0o700, parents=True)
     (out/'report.private.bin').write_bytes(data)
-    result = decode(data, nonce, nop=args.nop_probe)
+    result = decode(data, nonce, nop=args.nop_probe, read=args.read_probe)
+    if reference is not None:
+        matches = (result.get('read_verified', False) and reference['block_bytes'] == result['block_size'] and
+                   reference['last_lba'] == result['last_lba'] and reference['block_crc32'] == result['gpt_block_crc32'] and
+                   reference['header_crc_valid'] is True)
+        result['linux_reference_matches'] = matches
+        if result.get('read_verified') and not matches:
+            raise ValueError('UEFI data differs from the prior Linux primary-GPT reference')
     (out/'decoded.private.json').write_text(json.dumps(result, indent=2)+'\n')
-    print(json.dumps({k: v for k, v in result.items() if k not in ('claim', 'actual', 'diagnostic')}))
+    print(json.dumps({k: v for k, v in result.items() if k not in ('claim', 'actual', 'diagnostic', 'read_diagnostic')}))
 
 
 if __name__ == '__main__':

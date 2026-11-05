@@ -273,3 +273,28 @@ the accepted evidence. No installed boot, GPT, partition or phone asset was
 changed; no physical media SCSI/query command ran. The new decoder requires
 `--nop-probe` and the matching prepared manifest profile; it will not mistake
 the prior observation-only report for a transport pass. The CPU P0 remains open.
+
+## Consumer-owned capacity and primary-GPT read
+
+The paired firmware's subsequent read profile now passes real READ CAPACITY
+and a single LUN0/LBA1/4-KiB read after the standard fDeviceInit completion
+sequence. Its first trial without that sequence returned real NOT READY
+04/02; the failed result is preserved. The corrected trial reports stages
+8191/status 0, last LBA 61,753,343, 4096-byte blocks, header CRC c3ce770c and
+full-block CRC 98b00f4e, matching a prior Linux reference read. Exact platform,
+NOP and full final stop/attribute restore/release conditions also passed.
+
+RAM image `7f8efa14594224760869b5dfface602a3a9d672e38bab9f1f533465a4fdcbc82`;
+firmware Image `eb1f0a2dc433bc21ae9c1ac93cd194f8a21688dbabc69ab779c205f72580ad07`.
+Private evidence: `artifacts/ufs-owned-read-stage-20261105-v2`, with the original
+report and decoder correction record. A successful response's bounded sense
+segment is accepted with actual GOOD status/length/padding checks, consistent
+with the existing firmware parser; it is not required to be all zero. The raw
+report was re-decoded without another device read. Old reports retain explicit
+protocol/profile/nonce distinctions; a failed read does not erase a separately
+proven NOP/ownership sub-result.
+
+The consumer exposes no physical disk protocol or Windows storage controller.
+No installed boot, GPT, protected partition or phone asset was changed. The
+next boundary is restricted disk publication and Windows runtime ownership,
+not another NOP-only probe. See sibling Windows-OP8/docs/UFS-OWNED-READ-20261105.md.

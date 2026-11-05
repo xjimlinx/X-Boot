@@ -87,7 +87,7 @@ def main():
     for name in ("xboot-test.img", "control.dtb", "os-bundle.itb"):
         (output / name).write_bytes(files[name])
     audit.update({"firmware_binding": binding, "manual_windows_menu": args.menu,
-                  "ufs_probe": ('owned-nop-v1' if manifest.get('ufs_nop_probe') else 'handoff-only-v1') if manifest.get('ufs_power_handoff') else None,
+                  "ufs_probe": ('owned-read-v1' if manifest.get('ufs_read_probe') else 'owned-nop-v1' if manifest.get('ufs_nop_probe') else 'handoff-only-v1') if manifest.get('ufs_power_handoff') else None,
                   "working_reservation": {"base": "0x9f800000", "size": "0x800000"},
                   "scope": "RAM-only X-Boot firmware consumer test; not WinPE or partition installation",
                   "rollback_source": str(args.image.resolve()), "rollback_sha256": args.image_sha256})
