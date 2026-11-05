@@ -163,3 +163,31 @@ candidate remains unbooted and has no phone ownership/SMMU result yet. These
 observations can support UFS initialization work independently of direct USB
 communication. See the sibling
 [input/storage decision record](../../Windows-OP8/docs/INPUT-AND-STORAGE-NEXT-20261105.md).
+
+## Deployed RAM observation and user-requested pause
+
+The new FAT was atomically published and completely read back through existing
+Linux. Original boot_a, Android/Linux files, settings and seven peer-partition
+hashes matched afterwards. Linux returned to fastboot normally in about 84
+seconds. The prepared `7c6058ee...` container was RAM-booted once, and the bound
+console verified the external FAT and successful full UFS stop before USB
+handoff. The user's photo confirms the combined WinPE display is visible.
+
+The first pre-stop UFS SMMU sample has unique exact SID matches: `0x0e0` in
+bank 3 and `0x4e0` in bank 2; the existing offline snapshot checker accepts
+both as inherited identity contexts. The working UFSHCI reports version 3.0,
+empty request doorbells, and a successful subsequent normal shutdown. No warm
+retention, UEFI UFS change, Windows storage exposure or install occurred.
+
+The same photo shows the GenericUSBFn child started and the echo app stopped
+at GET_CLASS_INFO with a misleading zero error. The native metadata-completion
+contract is now the next client fix; it has not been implemented. The host
+watch found no echo device and sent no echo payload.
+
+The user is shutting down the phone and host and explicitly requests a pause.
+All bounded acquisition processes have ended; no SSH master or child agent
+remains. No partition operation is pending. Save/resume details are in the
+sibling [authoritative pause checkpoint](../../Windows-OP8/docs/RESUME-20261105.md).
+Do not resume device work until the user returns. Private evidence is retained
+in `artifacts/ufs-single-view-stage-20261105`; installed boot_a remains
+`ffeacfa1...`, and P0 remains open.
