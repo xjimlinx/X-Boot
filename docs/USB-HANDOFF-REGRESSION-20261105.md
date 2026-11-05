@@ -127,3 +127,39 @@ A subsequent bounded 120-second observation of that same USB port found no
 echo device and sent no echo payload. The live application's state and the
 new UFX trace page are requested before another candidate is considered.
 Private capture files are in `artifacts/usbfn-handoff-fix-stage-20261105`.
+
+## Prepared single-view and UFS ownership observation
+
+The user reports that the trace window covers the echo window and asks about
+touch or proceeding directly to UFS. The sibling Windows project now prepares
+one automatically rotating window containing both live echo status and trace
+results. Its WIM/profile/import audit and complete FAT readback pass; the
+content-named FAT is not yet on the phone. This display change does not fix
+USB transport or implement touch.
+
+A RAM-only UFS observation profile was also built, using the existing
+read-only pre-stop UFS/SMMU observer and the new USB stop helper:
+
+```sh
+python3 scripts/build.py op8 --jobs 32 --firmware --ufs-smmu-observe \
+  --output build/ufs-ownership-single-view-20261105
+```
+
+This diagnostic profile deliberately does not enable persistent settings,
+firmware autostart, or the warm-state probe. It performs the normal full UFS
+shutdown after observation and does not expose a UFS controller to Windows.
+The existing Android/Linux FITs, their settings binding and reservations are
+preserved by packaging. No new phone operation occurred during preparation.
+
+| Prepared object | SHA-256 |
+| --- | --- |
+| Observation U-Boot without DT | `bd64b7fc999a980b142c60895c424305c8e3c876dda541125ccd911f0a2677a2` |
+| RAM boot container | `7c6058ee117c2abcbfe2d8e67e72abefb0936ec59076cbe824b4c0a0dd39e0b8` |
+| Single-view function FAT | `c4965dc99d0dd21e5fe22c7b7d751daf1e01befc4e22e1406d3f11862b698759` |
+
+Before that container is used, publish and fully read back only its new
+content-named FAT under the existing authorized Linux private store. The
+candidate remains unbooted and has no phone ownership/SMMU result yet. These
+observations can support UFS initialization work independently of direct USB
+communication. See the sibling
+[input/storage decision record](../../Windows-OP8/docs/INPUT-AND-STORAGE-NEXT-20261105.md).
