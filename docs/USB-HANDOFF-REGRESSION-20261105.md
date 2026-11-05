@@ -280,3 +280,21 @@ prepared and syntax-verified in Windows-OP8; the user has been given absolute
 installation paths. The rule is not yet observed on the host. No second bulk
 attempt or echo pass is established for this new image; keep the phone in
 its current directly connected function test while resolving host access.
+
+## Accepted RAM USB data milestone
+
+The installed host rule plus a settled udev trigger applied the active-user
+ACL to the existing echo enumeration. Without another phone reboot, the
+first matching random bidirectional echo passed. Eight rounds of eleven
+sizes (1, 31, 32, 63, 64, 65, 127, 255, 256, 511, 512) then passed all 88
+transfers, 15336 payload bytes each direction, compared byte-for-byte.
+The sibling host tool's new reproducible command also passed. These results
+accept data communication for RAM image `47baaa93...` / FAT `8dc9776a...`,
+not only enumeration. No new X-Boot source/firmware change was needed.
+
+The phone remains in the directly connected RAM echo service. The installed
+Windows/dock menu stays unchanged; remote commands/log export, general file
+transfer, host/function role switching, UFS and long-term/suspend acceptance
+are separate unfinished work. P0 remains open. Evidence remains private in
+`artifacts/usbfn-event-fix-stage-20261105-v2`. See the sibling
+[reproducible acceptance command and limits](../../Windows-OP8/docs/USB-METADATA-COMPLETION-20261105.md).
