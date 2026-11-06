@@ -143,3 +143,21 @@ external Linux FIT was not downloaded/verified identical to this fallback.
 See Windows `docs/WINDOWS-STORAGE-20261028.md`; its conditional partition draft
 preserves Android and proposes Linux about 44GiB plus dedicated Windows
 ESP/MSR/64GiB/recovery. Isolation interpretation remains a pending user choice.
+
+Subsequent maintenance work actually booted the sibling Windows RAM rescue,
+validated key-only USB SSH/unmounted read-only UFS and unchanged layout, then
+qualified software return to fastboot after including the existing matching
+qcom_pon module. No backup/shrink/GPT change was started before the user powered
+off the phone. See sibling Windows `docs/OFFLINE-RESCUE-20261106.md`.
+
+On the next connection the user reported Android returning to recovery. The
+installed selector and B-slot hashes still matched. An explicit normal reboot
+and installed X-Boot's verified independent Android entry reached the lockscreen
+and boot_completed=1; flight recorder/all eight timers were healthy in bounded
+observation. No selector flash or fallback restoration was needed. The actual
+running kernel ELF omits the earlier SYS_POWER_OFF reason-clear fix, which can
+leave its diagnostic recovery pre-arm set. This is a verified routing regression,
+not proof of the initial reset's cause. Preserve P0 as open and do not blame
+Windows storage/partition damage without evidence. Detailed findings are in
+`../XeinOS-Kernel/compatibility/ANDROID-RECOVERY-20261106.txt` (sibling root).
+Phone is left in normal Android; Windows installation remains incomplete.
