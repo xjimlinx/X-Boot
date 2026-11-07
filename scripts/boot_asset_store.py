@@ -16,6 +16,7 @@ import sys
 
 PARTUUID = "61761b39-dd93-4ef7-b5f4-4efbcd9e38e7"
 FSUUID = "7399ecf2-0d23-49d9-b571-88a3529ecc7d"
+MIN_FREE_BYTES = 2 * 1024**3
 
 
 def publish(directory, name, source, size, digest):
@@ -25,6 +26,12 @@ def publish(directory, name, source, size, digest):
         raise ValueError("Asset name/hash binding mismatch")
     if not 64 <= size <= 768 * 1024**2:
         raise ValueError("Asset exceeds this reviewed staging profile")
+    # Boot assets share the live Linux root. Leaving only64MiB admitted a
+    # successful transfer but filled that root during accumulated trials.
+    # Refuse before creating a staging inode; old images need scoped cleanup.
+    space = os.fstatvfs(directory)
+    if space.f_bavail * space.f_frsize < size + MIN_FREE_BYTES:
+        raise ValueError("Boot asset would leave less than2GiB free on Linux root")
     try:
         os.stat(name, dir_fd=directory, follow_symlinks=False)
     except FileNotFoundError:
@@ -84,9 +91,6 @@ def remote_main(name, size, digest, expected_device, expected_inode):
         fs = json.loads(subprocess.check_output(['findmnt', '-J', '-T', '/boot/xboot-store', '-o', 'SOURCE,FSTYPE,OPTIONS,UUID,PARTUUID']))['filesystems']
         if len(fs) != 1 or fs[0]['fstype'] != 'ext4' or fs[0]['uuid'] != FSUUID or fs[0]['partuuid'] != PARTUUID or 'rw' not in fs[0]['options'].split(','):
             raise ValueError("Verified Linux filesystem binding changed")
-        space = os.fstatvfs(directory)
-        if space.f_bavail * space.f_frsize < size + 64 * 1024**2:
-            raise ValueError("Insufficient free space")
         print(json.dumps(publish(directory, name, sys.stdin.buffer, size, digest)), flush=True)
     finally:
         os.close(directory)

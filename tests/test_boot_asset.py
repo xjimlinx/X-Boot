@@ -6,12 +6,27 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from boot_asset_store import publish
 
 
 class AssetTest(unittest.TestCase):
+    def test_root_headroom_refusal_creates_no_file(self):
+        data=b'x'*128;digest=hashlib.sha256(data).hexdigest()
+        name='windows-test-'+digest[:16]+'.img'
+        with tempfile.TemporaryDirectory() as work:
+            directory=os.open(work,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                # This would pass the old64MiB margin and fill a live root.
+                space=SimpleNamespace(f_bavail=1024**3,f_frsize=1)
+                with patch('boot_asset_store.os.fstatvfs',return_value=space):
+                    with self.assertRaisesRegex(ValueError,'2GiB'):
+                        publish(directory,name,io.BytesIO(data),len(data),digest)
+                self.assertEqual(list(Path(work).iterdir()),[])
+            finally:os.close(directory)
+
     def test_publish_and_never_replace(self):
         data = bytes(range(256)) * 32
         digest = hashlib.sha256(data).hexdigest()

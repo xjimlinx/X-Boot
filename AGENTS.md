@@ -77,3 +77,21 @@ Read docs/INSTALLED-WINDOWS-MENU-20261107.md. The phone's active separate WinPE
 installation child is still running at observed1.0%; do not restart it to
 test this menu. Native apply/boot driver/BCD and first installed boot remain
 pending. Preserve P0 and all original carveouts; short I/O passes do not close P0.
+
+
+2026-11-08 Linux root space checkpoint: user reported root full; existing normal
+Linux showed191MiB free/100%, /boot/xboot-store38GiB.26 obsolete WinPE FATs were
+matched to complete existing host originals, with full host/phone SHA, exact
+regular-file inode/size and loop-use checks, then only those files unlinked
+and directory-fsynced.18857590784bytes freed; root now~17.75GiB available/61%.
+Installed-menu/native/reset/USB baseline/new IRQ FATs and all non-FAT files
+retained. Full boot_a, both OS FITs, settings and five outer GPT blocks unchanged.
+Private plan/results are artifacts/ufs-irq-trial-inputs-20261108-v1.
+Publisher now requires2GiB remaining Linux-root space BEFORE creating a staging
+file, replacing the inadequate64MiB margin. Four actual publisher unit tests
+pass, including low-space refusal with no created file; no automatic deletion.
+Existing Linux systemctl reboot --reboot-argument=bootloader succeeded, exact
+OP8 fastboot/kona observed. New RAM IRQ WinPE trial033efb25... boot/handoff and
+USB communication passed. Initial post-enumeration report shows666 IRQs/DPCs,
+zero arm failures, idle queue/full GPT binding. Reset/I/O qualification is now
+running; native installed driver remains unchanged. No new boot_a flash.
