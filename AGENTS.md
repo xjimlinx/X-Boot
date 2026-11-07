@@ -64,3 +64,16 @@ Normal installed-menu Linux boot/SSH passed; both OS files, settings, WinPE FAT
 and seven peer-partition hashes were unchanged. The previous b65eec23... file
 remains the verified rollback, not the currently installed selector. See
 docs/WINDOWS-MENU-20261105.md; Windows PE screen acceptance is recorded there.
+
+November7 host-only continuation: an explicit --installed-windows-menu build
+and --menu --installed-menu repack now pair the existing normal/state menu
+with isolated native UFS firmware. OP8 build32 workers,27 focused host tests
+and unchanged current-selector OS/config/store/settings comparisons passed.
+Candidate36065485... in artifacts/installed-windows-menu-trial-20261107-v1
+is RAM-only, not deployed or hardware accepted. It is not permission to flash.
+Current installed boot_a remainsffeacfa1.... The candidate's parentb65eec23...
+is only the repack input, not the current image/automatic rollback target.
+Read docs/INSTALLED-WINDOWS-MENU-20261107.md. The phone's active separate WinPE
+installation child is still running at observed1.0%; do not restart it to
+test this menu. Native apply/boot driver/BCD and first installed boot remain
+pending. Preserve P0 and all original carveouts; short I/O passes do not close P0.

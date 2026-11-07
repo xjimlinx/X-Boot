@@ -89,14 +89,16 @@ config XBOOT_FIRMWARE
 	help
 	  Explicit firmware identity, hashes and early working reservations.
 	  Does not add an OS role or persist a selection. An explicitly enabled
-	  Windows PE menu may coexist with Android/Linux persistent settings.
+	  manual Windows menu may coexist with Android/Linux persistent settings.
 
 config XBOOT_UFS_POWER_HANDOFF
-	bool "Explicit stopped-HCE UFS platform handoff to diagnostic firmware"
+	bool "Explicit stopped-HCE UFS platform handoff to paired firmware"
 	depends on XBOOT_FIRMWARE && XBOOT_UFS_SMMU_OBSERVE
 	depends on !XBOOT_UFS_WARM_PROBE
 	help
-	  RAM-only opt-in, requiring a separate firmware/FAT binding. Hash the
+	  Explicit opt-in, requiring a separate firmware/FAT binding. Hash the
 	  payload and fully stop HCE before releasing descriptors. Preserve only
 	  explicitly owned clocks/PHY/GDSC, pass a validated snapshot, and refuse
-	  further storage use. Does not expose media or enable Windows storage.
+	  further storage use. The explicit installed-Windows manual menu may
+	  preserve Android/Linux settings with this handoff. This producer does
+	  not expose media itself or establish device/installation acceptance.

@@ -21,6 +21,13 @@ class MenuTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 firmware_menu_env(bad)
 
+    def test_installed_firmware_entry_preserves_all_existing_menu_commands(self):
+        before=(ROOT/'src/xboot.env').read_text()
+        after=firmware_menu_env(before,installed=True)
+        self.assertEqual(after.splitlines()[:-1],before.splitlines())
+        self.assertEqual(after.splitlines()[-1],'bootmenu_10=Windows 11=xboot firmware; pause')
+        with self.assertRaises(ValueError):firmware_menu_env(after,installed=True)
+
     def test_actual_adapter_publishes_only_completed_dirty_regions(self):
         source = (ROOT / "src/xboot_menu.c").read_text()
         source = "\n".join(line for line in source.splitlines()

@@ -218,6 +218,7 @@ def main():
                         help="opt in to explicitly bound private persistent settings; implies --storage")
     parser.add_argument("--firmware", action="store_true", help="experimental dedicated firmware command")
     parser.add_argument("--firmware-menu", action="store_true", help="manual WinPE menu entry; preserves settings and implies --firmware --state")
+    parser.add_argument("--installed-windows-menu", action="store_true", help="explicit manual installed-Windows menu with stopped-HCE UFS handoff; host build, not deployment")
     parser.add_argument("--firmware-autostart", action="store_true", help="RAM-trial firmware autostart; implies --firmware")
     parser.add_argument("--typec-console", action="store_true", help="RAM-trial console with time to attach; implies --firmware")
     parser.add_argument("--ufs-observe", action="store_true", help="RAM diagnostic: report pre-stop UFSHCI state; implies --storage")
@@ -230,11 +231,17 @@ def main():
     parser.add_argument("--ufs-nop-restart-probe", action="store_true",
                         help="RAM diagnostic: verify restarted link with original-owner NOP DMA; implies --ufs-qcom-restart-probe")
     parser.add_argument("--ufs-power-handoff", action="store_true",
-                        help="RAM-only explicit stopped-HCE platform transfer; no UFS media exposure")
+                        help="explicit stopped-HCE platform transfer to paired firmware; no producer media exposure")
     args = parser.parse_args()
+    if args.installed_windows_menu:
+        if args.target != 'op8' or args.source or args.firmware_autostart or args.typec_console:
+            raise ValueError('Installed Windows menu requires the normal OP8 integration profile')
+        args.firmware_menu=True
+        args.ufs_power_handoff=True
     if args.ufs_power_handoff:
-        if args.firmware_menu or args.ufs_warm_probe or args.ufs_generic_restart_probe or args.ufs_qcom_restart_probe or args.ufs_nop_restart_probe:
-            raise ValueError("Power handoff requires a separate RAM-only profile without restart diagnostics")
+        if ((args.firmware_menu and not args.installed_windows_menu) or args.ufs_warm_probe or
+            args.ufs_generic_restart_probe or args.ufs_qcom_restart_probe or args.ufs_nop_restart_probe):
+            raise ValueError("Power handoff requires a standalone trial or explicit installed menu without restart diagnostics")
         args.firmware = True
         args.ufs_smmu_observe = True
     args.ufs_qcom_restart_probe |= args.ufs_nop_restart_probe
@@ -248,7 +255,7 @@ def main():
     if args.firmware_autostart and args.typec_console:
         raise ValueError("firmware autostart and Type-C console are mutually exclusive")
     if args.firmware_menu:
-        if args.firmware_autostart or args.typec_console or args.source or args.ufs_observe:
+        if args.firmware_autostart or args.typec_console or args.source or (args.ufs_observe and not args.installed_windows_menu):
             raise ValueError('Firmware menu requires the normal integration menu without diagnostic autostart')
         args.state = True
     args.firmware |= args.firmware_autostart or args.typec_console or args.firmware_menu
@@ -270,7 +277,7 @@ def main():
         src = prepare()
     if args.firmware_menu:
         path = src / 'board/qualcomm/xboot.env'
-        path.write_text(firmware_menu_env(path.read_text()))
+        path.write_text(firmware_menu_env(path.read_text(),installed=args.installed_windows_menu))
     if args.firmware_autostart or args.typec_console:
         path = src / "board/qualcomm/xboot.env"
         lines = path.read_text().splitlines()

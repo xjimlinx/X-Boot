@@ -7,8 +7,8 @@ patch_bootmenu() to pristine HEAD:cmd/bootmenu.c. No generated source edits.
 """
 
 
-def firmware_menu_env(source):
-    """Append a manual WinPE entry without renumbering rescue/settings/OSes."""
+def firmware_menu_env(source, installed=False):
+    """Append the explicit firmware entry without renumbering other entries."""
     lines = source.splitlines()
     if any(line.startswith('bootmenu_10=') for line in lines):
         raise ValueError('Windows menu slot already occupied')
@@ -19,7 +19,8 @@ def firmware_menu_env(source):
                 'menucmd=setenv bootcmd run menucmd; xboot menu')
     if any(lines.count(line) != 1 for line in expected):
         raise ValueError('Normal menu/OS/rescue/settings contract changed')
-    return source.rstrip('\n') + '\nbootmenu_10=Windows / WinPE=xboot firmware; pause\n'
+    label='Windows 11' if installed else 'Windows / WinPE'
+    return source.rstrip('\n') + f'\nbootmenu_10={label}=xboot firmware; pause\n'
 
 
 def patch_bootmenu(source):

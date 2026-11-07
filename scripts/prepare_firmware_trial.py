@@ -16,6 +16,24 @@ from repack_xboot import checked_file, repack, sha
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def validate_menu_profile(uboot,manifest,menu,installed_menu):
+    if installed_menu and not menu:
+        raise ValueError('Installed Windows entry requires the explicit normal menu')
+    if not menu:return
+    if installed_menu != bool(manifest.get('installed_windows_boot')):
+        raise ValueError('Menu label and firmware boot target differ')
+    if installed_menu and not all(manifest.get(key) for key in
+        ('ufs_native_blockio','ufs_runtime_handoff','ufs_power_handoff')):
+        raise ValueError('Installed menu requires the isolated native UFS ownership chain')
+    label=b'Windows 11' if installed_menu else b'Windows / WinPE'
+    for value in (b'bootmenu_10='+label+b'=xboot firmware; pause\0',
+                  b'menucmd=setenv bootcmd run menucmd; xboot menu\0'):
+        if value not in uboot:
+            raise ValueError('Replacement lacks the explicit normal Windows menu')
+    if b'menucmd=sleep 3; xboot firmware\0' in uboot:
+        raise ValueError('Autostart trial must not replace the normal menu')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("image", "uboot", "firmware"):
@@ -24,6 +42,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--payload-store", type=Path, help="verified content-named Linux asset binding")
     parser.add_argument("--menu", action="store_true", help="require a manual Windows menu and preserve bound Android/Linux settings")
+    parser.add_argument("--installed-menu", action="store_true", help="require the explicit installed-Windows menu and native isolated UFS firmware")
     args = parser.parse_args()
     source = checked_file(args.image, args.image_sha256)
     uboot = checked_file(args.uboot, args.uboot_sha256)
@@ -31,12 +50,13 @@ def main():
     manifest = json.loads((args.firmware.parent / "manifest.json").read_text())
     if manifest["image_sha256"] != sha(firmware) or not manifest.get("xboot_handoff"):
         raise ValueError("Firmware must be the explicitly prepared X-Boot consumer")
+    validate_menu_profile(uboot,manifest,args.menu,args.installed_menu)
     if bool(args.payload_store) != bool(manifest.get('large_payload')):
         raise ValueError('Payload binding and firmware reader profile differ')
     store = verify_store(json.loads(args.payload_store.read_text())) if args.payload_store else None
     if manifest.get('ufs_power_handoff'):
-        if args.menu or store is None or b'XBOOT_UFS_POWER_HANDOFF_V1' not in uboot:
-            raise ValueError('UFS handoff requires paired RAM-only producer and external payload')
+        if (args.menu and not args.installed_menu) or store is None or b'XBOOT_UFS_POWER_HANDOFF_V1' not in uboot:
+            raise ValueError('UFS handoff requires a paired producer and external payload')
     output = args.output.resolve()
     if not output.is_relative_to(ROOT / "artifacts") or output.exists():
         raise ValueError("Choose a new ignored trial directory")
@@ -50,12 +70,6 @@ def main():
         for path in ('/xboot-settings', '/xboot-stores'):
             if original.path_offset(path, quiet=(libfdt.NOTFOUND,)) < 0:
                 raise ValueError('Menu candidate must preserve existing OS store and settings bindings')
-        for value in (b'bootmenu_10=Windows / WinPE=xboot firmware; pause\0',
-                      b'menucmd=setenv bootcmd run menucmd; xboot menu\0'):
-            if value not in uboot:
-                raise ValueError('Replacement lacks the explicit normal Windows menu')
-        if b'menucmd=sleep 3; xboot firmware\0' in uboot:
-            raise ValueError('Autostart trial must not replace the installed menu')
     tree = libfdt.Fdt(baseline)
     tree.resize(len(baseline) + len(firmware) + len(payload) + 4096)
     node = tree.add_subnode(0, "xboot-firmware")
@@ -87,6 +101,7 @@ def main():
     for name in ("xboot-test.img", "control.dtb", "os-bundle.itb"):
         (output / name).write_bytes(files[name])
     audit.update({"firmware_binding": binding, "manual_windows_menu": args.menu,
+                  "installed_windows_menu": args.installed_menu,
                   "ufs_probe": ('windows-runtime-lease-v1' if manifest.get('ufs_runtime_handoff') else 'owned-read-v1' if manifest.get('ufs_read_probe') else 'owned-nop-v1' if manifest.get('ufs_nop_probe') else 'handoff-only-v1') if manifest.get('ufs_power_handoff') else None,
                   "working_reservation": {"base": "0x9f800000", "size": "0x800000"},
                   "scope": "RAM-only X-Boot firmware consumer test; not WinPE or partition installation",
